@@ -37,7 +37,7 @@ async function unseal(box,secret,format) {
     return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
   } catch {throw Error('Incorrect password or damaged file. Nothing changed.');}
 }
-const defaults=()=>({idle:5,reminder:7,last:'',size:0,count:0,changes:0});
+const defaults=()=>({idle:5,reminder:7,last:'',size:0,count:0,changes:0,banks:[]});
 let prefs=defaults(), secret=null, busy=false, lastActive=Date.now(), hasSafety=false;
 const countRecords=d=>d.entries.length+d.plans.length+d.projects.length;
 const bytesOf=x=>new Blob([JSON.stringify(x)]).size;
@@ -46,7 +46,15 @@ function checked(value) {
   exact(value,['data','prefs']);
   validate(value.data);
   const p=value.prefs;
+  if(p && !Object.hasOwn(p,'banks')) p.banks=[];
   exact(p,Object.keys(defaults()));
+  check(Array.isArray(p.banks) && p.banks.length<=30);
+  const destinations=new Set();
+  for(const b of p.banks) {
+    exact(b,['label','url']);
+    check(validBankLabel(b.label) && typeof b.url==='string' && bankURL(b.url)===b.url && !destinations.has(b.url));
+    destinations.add(b.url);
+  }
   for(const k of ['idle','reminder','size','count','changes']) check(Number.isSafeInteger(p[k]) && p[k]>=0);
   check(p.idle>=1 && p.idle<=1440 && p.reminder<=3650 && (p.last==='' ||
     (typeof p.last==='string' && new Date(p.last).toISOString()===p.last)));
@@ -228,6 +236,7 @@ function preview(value,date) {
   const d=value.data;
   edit('Review restore','<p>'+esc(date)+' · '+d.entries.length+' stored entries · '+d.plans.length+' plan versions · '+d.projects.length+' projects</p>'+
     '<p>Merge keeps local settings and skips matching IDs. Replace restores the file’s settings. Your device lock stays unchanged. A recovery copy replaces the previous undo point.</p>'+
+    (value.prefs.banks.length?'<p>Replacement includes '+value.prefs.banks.length+' bank shortcuts. Verify every address before opening.</p>':'')+
     (!secret?'<p class="bad">Device encryption is off. Restored records will be readable on disk.</p>':'')+
     select('mode','Restore mode',['Merge','Replace all'],'Merge')+toggle('agree','I confirm replacement of all local records and settings',false),
     async (_,v)=>{

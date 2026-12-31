@@ -70,3 +70,12 @@ output{pointer-events:none}
 .card .row{margin:6px 0}
 .card .push{text-align:right}
 #unlock{width:100%}
+
+header .row{gap:5px}
+header button{padding-inline:8px}
+#banks h2{margin:0}
+#banks .shortcut{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;border-top:1px solid var(--line)}
+.shortcut .line{padding-inline:0}
+.shortcut small{direction:ltr;unicode-bidi:isolate}
+#banks .primary{width:100%;margin-top:12px}
+@media(max-width:365px){header .row{gap:2px}header img{width:28px;height:28px}header button{padding-inline:6px}}

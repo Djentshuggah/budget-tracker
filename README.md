@@ -18,7 +18,13 @@ In Activity, use Search & dates for a day, Monday-based week, calendar month, ye
 
 New installations start empty. Before entering data, use Settings → Enable encryption to protect the ledger and recovery copy. Otherwise the database is readable. Use a strong unique passphrase and keep it separately. There is no reset. Close other tabs before enabling protection. Previous unencrypted copies may remain recoverable. Use device encryption and a screen lock. Automatic locking defaults to five minutes and is checked on return from sleep. Lock manually before leaving the device. Browser timers may be suspended. Each tab unlocks independently.
 
-Only static assets are requested. Hosting providers see ordinary connection metadata such as IP addresses, request times, paths and browser details. Use a dedicated HTTPS origin under trusted control. The database name includes the app path, but all scripts on the same origin can access storage. Avoid untrusted extensions, keyboards and shared browser profiles. Compromised code or a compromised device can read unlocked data. There is no sync.
+## Bank shortcuts
+
+Select Banks while viewing a month. Save a display name and an official public HTTPS link. Check the visible destination each time, especially after restoring a backup. Never store credentials, private account URLs, access codes or session links. Only use a bank address you verified independently. The app cannot authenticate a bank website.
+
+Tapping a saved shortcut opens that address through the system browser or an associated app when supported. Switch back to enter transactions manually. The current view stays in place while the ledger remains open and unlocked. A reload or automatic lock can reset the view. Bank access may require internet. Shortcuts are stored with local preferences and included in full backups and readable JSON. Typed CSV excludes them. Merge keeps local shortcuts. Replacement restores the file's preferences. Older full backups have no shortcuts.
+
+The ledger requests static assets only. Opening a shortcut explicitly visits the chosen destination without attaching ledger data or a referrer. The destination receives ordinary connection information and may use its own cookies. Hosting providers see ordinary connection metadata such as IP addresses, request times, paths and browser details. Use a dedicated HTTPS origin under trusted control. The database name includes the app path, but all scripts on the same origin can access storage. Avoid untrusted extensions, keyboards and shared browser profiles. Compromised code or a compromised device can read unlocked data. There is no sync.
 
 ## Data & Backups
 

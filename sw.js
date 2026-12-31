@@ -1,5 +1,5 @@
 'use strict';
-const cacheName = 'pocket-ledger:' + self.registration.scope + ':2';
+const cacheName = 'pocket-ledger:' + self.registration.scope + ':3';
 const files = ['index.html','style.css','ledger.js','app.js','storage.js','app.webmanifest','icon-192.png','icon-512.png'];
 const assets = files.map(file => new URL(file, self.registration.scope).href);
 self.addEventListener('install', event => {

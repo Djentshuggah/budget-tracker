@@ -17,7 +17,8 @@
 </head>
 <body spellcheck="false">
 <header><div class="row"><img src="./icon-192.png" width="34" height="34" alt=""><strong>Pocket Ledger</strong>
-<button data-action="plan" class="push">Plan</button>
+<button data-action="banks" aria-haspopup="dialog" class="push">Banks</button>
+<button data-action="plan">Plan</button>
 <button data-action="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg></button></div></header>
 <main><p>Opening local storage…</p><noscript>Enable JavaScript to use this app.</noscript></main>
 <nav aria-label="Main" hidden><div class="row">
@@ -28,6 +29,7 @@
 <button data-action="projects"><svg viewBox="0 0 24 24"><path d="M5 21V4q4-3 8 0t7 0v10q-4 3-8 0t-7 0"/></svg>Projects</button>
 </div></nav>
 <dialog><form method="dialog" autocomplete="off" spellcheck="false"><div id="fields"></div><p role="alert"></p><footer class="row"><button type="button" data-action="cancel">Cancel</button><button type="submit" class="primary push">Save</button></footer></form></dialog>
+<dialog id="banks" aria-labelledby="bankTitle"></dialog>
 <output role="status" hidden></output>
 </body>
 </html>

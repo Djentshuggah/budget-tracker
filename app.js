@@ -141,6 +141,57 @@ function configure() {
       return false;
     });
 }
+const bankPanel=$('#banks');
+const validBankLabel=s=>typeof s==='string' && s===s.trim() && s.length>0 && s.length<=40 &&
+  !/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(s);
+function bankURL(raw) {
+  const url=raw.trim();
+  const invalid=()=>{throw Error('Use an official HTTPS website with no login details, query or fragment.');};
+  if(url.length>512 || !/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?:\/[a-z0-9._~/-]*)?$/i.test(url)) invalid();
+  const dest=new URL(url);
+  if(dest.hostname.length>253 || dest.hostname.split('.').some(part=>part.startsWith('xn--')) ||
+    /\/\.{1,2}(\/|$)/.test(url) || dest.pathname.includes('//')) invalid();
+  return dest.href;
+}
+function showBanks() {
+  bankPanel.innerHTML=row('<h2 id="bankTitle">Bank shortcuts</h2>',btn('closeBanks','Done'))+
+    '<p>Check the address before opening. Your device may open the bank app or a new browser tab. Return here to log entries manually.</p>'+
+    (prefs.banks.length?prefs.banks.map((b,i)=>'<div class="shortcut">'+
+      btn('openBank',row(esc(b.label),'↗')+'<small>'+esc(b.url.slice(8))+'</small>',i,'line')+
+      btn('editBank','Edit',i)+'</div>').join(''):'<p>Add a public link once to use it every month.</p>')+
+    (prefs.banks.length<30?btn('editBank','+ Add shortcut','','primary'):'');
+  if(!bankPanel.open) bankPanel.showModal();
+}
+async function saveBanks(banks) {
+  await commit(data,{prefs:{...prefs,banks,changes:prefs.changes+1},safety:banks.length<=prefs.banks.length});
+  showBanks();
+  return false;
+}
+function editBank(id) {
+  const old=id===''?null:prefs.banks[id];
+  edit(old?'Edit shortcut':'Add shortcut',
+    input('label','Display name',old?.label,'text','maxlength="40" required')+
+    input('url','Official public HTTPS link',old?.url||'','url','required maxlength="512" autocapitalize="off"')+
+    '<p>Use a public page from your bank. Never paste an account number, sign-in session, password or one-time link. Shortcuts are included in JSON and encrypted backups.</p>'+
+    (secret?'':'<p>Device encryption is off. Enable it in Settings to protect saved links.</p>')+
+    (old?btn('removeBank','Remove',id,'bad'):''),(_,v)=>{
+      const label=v.label.trim(), url=bankURL(v.url);
+      if(!validBankLabel(label)) throw Error('Choose a short display name.');
+      const banks=[...prefs.banks];
+      if(banks.some((b,i)=>String(i)!==id && b.url===url)) throw Error('This link is already saved.');
+      banks[old?Number(id):banks.length]={label,url};
+      return saveBanks(banks);
+    },'Save shortcut');
+}
+function openBank(id) {
+  const link=document.createElement('a');
+  link.href=bankURL(prefs.banks[id].url);
+  link.target='_blank';
+  link.rel='noopener noreferrer';
+  link.referrerPolicy='no-referrer';
+  link.click();
+  bankPanel.close();
+}
 function settings() {
   return '<h1>Settings</h1>'+card(row('Dark mode',btn('theme',data.settings.dark?'Turn off':'Turn on'))+
     row('Currency label',btn('currency',esc(data.settings.currency||'Set currency'))))+
@@ -158,7 +209,7 @@ function settings() {
     '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
     card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
     '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
-    '<h3>Pocket Ledger 2.0.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+    '<h3>Pocket Ledger 2.1.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
 }
 async function storageInfo() {
   const persistent=await navigator.storage?.persisted?.().catch(()=>false);
@@ -203,14 +254,14 @@ function edit(title,html,save,label='Save') {
 function confirmChange(title,detail,save,label='Remove') {
   if(dialog.open) {
     const draft=Array.from($('#fields').children), previous=saveAction;
-    const top=dialog.scrollTop;
+    const top=dialog.scrollTop, previousLabel=$('button[type=submit]').textContent;
     resume=()=>{
       $('#fields').replaceChildren(...draft);
       saveAction=previous;
       form.dataset.safety='true';
       resume=null;
       $('[role=alert]').textContent='';
-      $('button[type=submit]').textContent='Save';
+      $('button[type=submit]').textContent=previousLabel;
       $('button[type=submit]').classList.remove('bad');
       dialog.scrollTop=top;
     };
@@ -341,6 +392,12 @@ async function act(action,id) {
   const e=id && shown.get(id);
   const goal=data.projects.find(x=>x.id===id);
   switch(action) {
+    case 'banks':return showBanks();
+    case 'closeBanks':return bankPanel.close();
+    case 'openBank':return openBank(id);
+    case 'editBank':return editBank(id);
+    case 'removeBank':return confirmChange('Remove shortcut?',prefs.banks[id].label+' will be removed from this ledger.',()=>
+      saveBanks(prefs.banks.filter((_,i)=>String(i)!==id)));
     case 'cancel':return resume?resume():dialog.close();
     case 'plan':case 'settings':case 'activity':case 'projects':case 'overview':case 'history':
       if(page==='overview' && action==='overview') month=current();
