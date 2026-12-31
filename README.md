@@ -1,0 +1,43 @@
+# Pocket Ledger
+
+A local-first expense tracker and project planner. It runs in a modern browser with no backend, accounts, analytics, external libraries or build step.
+
+## Getting started
+
+Open the app over HTTPS. Open Plan to set category amounts, repeating payments and optional automatic logging. An anchored bill counts in the months when it falls due. Without a reference date, irregular bills use a monthly average. Automatic entries are calculated locally and assume a payment happened. Check Activity before adding a payment manually. An edited or removed automatic occurrence overrides just that one entry.
+
+Use the plus button to log spending. Negative amounts record refunds. Pending and future transactions stay out of posted totals. Select a month to review or preview a plan. History compares completed months with posted transactions. Changing a plan affects the current and future months. Projects use the surplus from full future months after planned spending and savings. Estimates assume projects are funded in order. No money moves automatically.
+
+## Offline use
+
+In Settings, check for offline readiness after the first connected visit. Use the browser's install or home screen command when supported. Installation is optional. Test reopening offline before relying on it. An offline copy cannot receive updates until reconnected. Close all app windows after a connected visit to let a waiting update activate.
+
+## Daily use and privacy
+
+In Activity, use Search & dates for a day, Monday-based week, calendar month, year or inclusive custom period. Totals exclude pending and future records. Save commits each form locally. Close only after confirmation. Unsaved drafts are temporary.
+
+New installations start empty. Before entering data, use Settings → Enable encryption to protect the ledger and recovery copy. Otherwise the database is readable. Use a strong unique passphrase and keep it separately. There is no reset. Close other tabs before enabling protection. Previous unencrypted copies may remain recoverable. Use device encryption and a screen lock. Automatic locking defaults to five minutes and is checked on return from sleep. Lock manually before leaving the device. Browser timers may be suspended. Each tab unlocks independently.
+
+Only static assets are requested. Hosting providers see ordinary connection metadata such as IP addresses, request times, paths and browser details. Use a dedicated HTTPS origin under trusted control. The database name includes the app path, but all scripts on the same origin can access storage. Avoid untrusted extensions, keyboards and shared browser profiles. Compromised code or a compromised device can read unlocked data. There is no sync.
+
+## Data & Backups
+
+1. In Settings, request persistent storage if available. Browser storage can still be lost through device loss, eviction, private browsing or clearing site data.
+2. Choose Create encrypted backup. Enter and confirm a separate password. Check the downloaded file actually exists. Use the device file manager to copy it to a private external drive or another chosen location. Keep multiple generations and at least one off-device. A generation timestamp cannot prove a successful save.
+3. Reminders appear in the app, weekly by default. Monthly means 30 days. Changes count saved revisions since generation. Counts include stored overrides, plan versions and projects. Automatic entries are reconstructed from schedules.
+4. To replace a device, browser or hosting address, back up both sides first. Install on the destination and enable device encryption there. Select Restore from backup, unlock the file and review the date and counts. Choose Replace all and explicitly confirm for full recovery. Compare totals, project order and historical entries before retiring the old copy. Changing origin or app path normally opens an empty ledger.
+5. Merge is additive for related snapshots. It skips identical IDs and rejects conflicting versions. It keeps current settings. Distinct IDs are distinct records. Merging an older file can reintroduce deleted items. Review recovery copy opens the most recent local undo point. Editing, removal or another restore can overwrite it. It is no substitute for a separate backup.
+
+Readable JSON includes preferences. Typed CSV and legacy version 1 JSON include ledger data and display settings only. Use Import data for these files. Never put exports in the website or repository. CSV fields following the table name use a v: prefix followed by a JSON value. Amounts are integer hundredths.
+
+## Independent recovery format
+
+A .ledger file is UTF-8 JSON with format ledger-backup-1 and standard base64 fields salt, iv and body. Derive a 256-bit AES key from the exact UTF-8 password using PBKDF2 with SHA-256, 600000 iterations and the file's 16-byte salt. Decrypt body using AES-GCM with the 12-byte iv, UTF-8 format string as additional authenticated data and the final 16 bytes as authentication tag. Reject authentication failures. The plaintext is UTF-8 JSON with format ledger-snapshot-1, UTC date, schema, revision, data and prefs. The payload includes the prior backup status. Device unlock keys are excluded.
+
+## Hosting and updates
+
+Keep a private archive of this release and the recovery instructions alongside separate encrypted backups. Serve the nine runtime files together at one stable HTTPS path with an index document and standard MIME types. Any static host works. For provider shutdown, use a cached installation to generate a backup while offline or restore a prior file on a replacement host. A trusted loopback static server can also run the extracted files. Direct file opening is unsupported.
+
+Before updates, test a restore and make a fresh backup. Deploy all assets together, bump the worker cache version and app version, then reopen online and check Settings. The worker retires only its own old caches. IndexedDB version 2 wraps version 1 records in an upgrade transaction. Close other windows if blocked. On failure retain the browser profile, retry with a compatible version and avoid clearing storage. Future migrations must preserve records and abort on validation failures. Do not downgrade a live database. Recover to a separate origin from a tested compatible backup.
+
+Large ledgers require free space and memory for a complete snapshot, encryption and recovery copy. The validator allows up to 500000 records per table. Check capacity periodically, verify restores and retain compatible versions. No browser or free hosting service guarantees permanent availability.

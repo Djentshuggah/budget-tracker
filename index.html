@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; manifest-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#103f41">
+<title>Pocket Ledger</title>
+<link rel="manifest" href="./app.webmanifest">
+<link rel="icon" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="stylesheet" href="./style.css">
+<script src="./ledger.js" defer></script>
+<script src="./app.js" defer></script>
+<script src="./storage.js" defer></script>
+</head>
+<body spellcheck="false">
+<header><div class="row"><img src="./icon-192.png" width="34" height="34" alt=""><strong>Pocket Ledger</strong>
+<button data-action="plan" class="push">Plan</button>
+<button data-action="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg></button></div></header>
+<main><p>Opening local storage…</p><noscript>Enable JavaScript to use this app.</noscript></main>
+<nav aria-label="Main" hidden><div class="row">
+<button data-action="overview"><svg viewBox="0 0 24 24"><path d="M3 3h7v9H3zM14 3h7v5h-7zM3 16h7v5H3zM14 12h7v9h-7z"/></svg>Overview</button>
+<button data-action="activity"><svg viewBox="0 0 24 24"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 5h4"/></svg>Activity</button>
+<button data-action="add" class="primary" aria-label="Add transaction">+</button>
+<button data-action="history"><svg viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 1 7M3 5v6h6m3-4v6l4 2"/></svg>History</button>
+<button data-action="projects"><svg viewBox="0 0 24 24"><path d="M5 21V4q4-3 8 0t7 0v10q-4 3-8 0t-7 0"/></svg>Projects</button>
+</div></nav>
+<dialog><form method="dialog" autocomplete="off" spellcheck="false"><div id="fields"></div><p role="alert"></p><footer class="row"><button type="button" data-action="cancel">Cancel</button><button type="submit" class="primary push">Save</button></footer></form></dialog>
+<output role="status" hidden></output>
+</body>
+</html>

@@ -1,0 +1,394 @@
+'use strict';
+const $ = selector => document.querySelector(selector);
+const main = $('main'), dialog = $('dialog'), form = $('form');
+const esc = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const money = cents => (cents<0?'−':'') + (data.settings.currency?data.settings.currency+' ':'') +
+  (Math.abs(cents)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const monthName = m => new Date(m+'-01T12:00:00').toLocaleDateString(undefined,{month:'long',year:'numeric'});
+const uid = () => crypto.randomUUID();
+const btn = (action,label,id='',style='') => '<button type="button" class="'+style+'" data-action="'+action+'" data-id="'+esc(id)+'">'+label+'</button>';
+const row = (a,b) => '<div class="row"><span>'+a+'</span><span class="push">'+b+'</span></div>';
+const line = (action,id,label,amount,sub,bar='') => btn(action,row(esc(label),amount)+bar+'<small>'+esc(sub)+'</small>',id,'line');
+const meter = (a,b) => '<progress aria-label="Progress" class="'+(a>b?'bad':'')+'" value="'+Math.max(0,Math.min(a,b))+'" max="'+Math.max(b,1)+'"></progress>';
+const card = html => '<div class="card">'+html+'</div>';
+const group = html => '<section>'+html+'</section>';
+const diff = left => '<span class="'+(left<0?'bad':'good')+'">'+money(Math.abs(left))+(left<0?' over':' left')+'</span>';
+const emptyPlan = () => card('<h2>Start your plan</h2><p>Add a category and choose how often it repeats. You can include income and savings for project estimates.</p>'+btn('category','+ Add category'));
+let db, data, revision=0, page='overview', month=current(), filter='', timer, submitting=false, saveAction, resume, stale=false;
+function notice(message) {
+  const out=$('output');
+  out.textContent=message;
+  out.hidden=false;
+  clearTimeout(timer);
+  timer=setTimeout(()=>out.hidden=true,4000);
+}
+function fail(error) {
+  const message=error.constructor===Error ? error.message : 'Could not complete this change. Check storage or file format.';
+  if(dialog.open) $('[role=alert]').textContent=message;
+  else notice(message);
+}
+function picker() {
+  return '<div class="row month"><input type="month" aria-label="Month" min="1900-01" max="2199-12" value="'+month+'">'+
+    btn('earlier','‹','','push')+btn('later','›')+'</div>';
+}
+function overview() {
+  const r=report(data,month), future=month>current(), now=month===current();
+  const status=future?'Planned spending':!r.count?'No posted transactions':!r.limit?'No expense budget':
+    r.left<0?'Over budget':now?(r.spent>r.pace?money(r.spent-r.pace)+' above pace':'On track · '+money(r.pace-r.spent)+' below pace'):'Within budget';
+  const hero='<div class="hero"><small>'+(future?'Expense budget':r.left<0?'Over budget':'Budget remaining')+'</small><strong>'+
+    money(Math.abs(r.left))+'</strong>'+meter(r.spent,r.limit)+row(money(r.spent)+' spent',money(r.limit)+' budget')+
+    '<b class="'+(r.left<0 || (now && r.spent>r.pace)?'bad':'')+'">'+status+'</b></div>';
+  const bills=r.expenses.filter(p=>p.limit && ['Yearly','Every N months','Every N years','Selected months'].includes(p.repeat));
+  const categories=r.expenses.filter(p=>p.limit||p.spent).sort((a,b)=>b.spent-a.spent);
+  return picker()+hero+(r.reserve && now?card(row('Reserved for bills',money(r.reserve))+row('After bills',money(r.left-r.reserve))):'')+
+    (bills.length?card('<h3>Irregular expenses included</h3>'+bills.map(p=>row(esc(p.name)+' · '+schedule(p),money(p.limit))).join('')):'')+
+    (categories.length?'<h2>Spending by category</h2>'+group(categories.map(p=>line('filter',p.name,p.name,diff(p.limit-p.spent),
+      money(p.spent)+' of '+money(p.limit),meter(p.spent,p.limit))).join('')):emptyPlan())+
+    (r.groups.length?card('<h3>Monthly totals</h3>'+kinds.map(k=>row(k,money(sum(r.groups.filter(g=>g.kind===k),g=>g.spent)))).join('')+
+      '<p>Pace spreads flexible spending over the month. Scheduled bills count as paid up to their target. Pending and future entries are excluded.</p>'):'');
+}
+let range=null, shown=new Map(), limit=50;
+function periodEditor() {
+  edit('Activity report',select('period','Period',['Day','Week','Month','Year','Custom'],range?.period||'Month')+
+    input('from','Reference or start date',range?.from||month+'-01','date','required')+
+    input('to','Custom end date',range?.to||month+'-'+days(month),'date')+
+    input('query','Search description or category',range?.query||'')+'<p>Weeks start on Monday. Totals include only posted entries.</p>',(_,v)=>{
+      check(validDate(v.from));
+      const m=v.from.slice(0,7), y=m.slice(0,4), d=new Date(v.from);
+      if(v.period==='Day') v.to=v.from;
+      if(v.period==='Week') {
+        d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);
+        v.from=d.toISOString().slice(0,10);
+        d.setUTCDate(d.getUTCDate()+6);
+        v.to=d.toISOString().slice(0,10);
+      }
+      if(v.period==='Month') {v.from=m+'-01';v.to=m+'-'+days(m);}
+      if(v.period==='Year') {v.from=y+'-01-01';v.to=y+'-12-31';}
+      if(!validDate(v.from)||!validDate(v.to)||v.from>v.to) throw Error('Choose a valid range.');
+      range=v;
+      limit=50;
+      dialog.close();
+      render();
+      return false;
+    },'Apply');
+}
+function activity() {
+  const rows=[];
+  for(let m=range?range.to.slice(0,7):month;m>=(range?range.from.slice(0,7):month);m=shift(m,-1)) {
+    for(const e of transactions(data,m)) {
+      if(filter && e.category!==filter) continue;
+      if(range && (e.date<range.from || e.date>range.to ||
+        !(e.name+' '+e.category).toLowerCase().includes(range.query.toLowerCase()))) continue;
+      rows.push(e);
+    }
+  }
+  const posted=rows.filter(e=>!e.pending && e.date<=today());
+  shown=new Map(rows.slice(0,limit).map(e=>[e.id,e]));
+  return (range?card(esc(range.from+' – '+range.to+' '+range.query)):picker())+
+    row('<h1>Activity</h1>',btn('range','Search & dates'))+((filter||range)?btn('activity','Clear filter'):'')+
+    (rows.length?card(rows.length+' matches'+kinds.map(k=>row(k,money(sum(posted,e=>e.kind===k?e.amount:0)))).join(''))+
+      group([...shown.values()].map(e=>line('entry',e.id,e.name,money(e.amount),
+      [e.date,e.category,e.kind,e.pending?'Pending':'',e.id.includes('@')?'Scheduled':''].filter(Boolean).join(' · '))).join(''))+
+      (rows.length>limit?btn('more','Show more'):''):card('<p>No entries here yet.</p>'+btn('entry','Add transaction')));
+}
+function history() {
+  const first=[...data.entries.filter(e=>!e.skip).map(e=>e.date.slice(0,7)),...data.plans.filter(p=>p.auto).map(p=>p.auto.slice(0,7))].sort()[0];
+  const rows=[];
+  let count=0, within=0, net=0;
+  for(let m=shift(current(),-1);first && m>=first;m=shift(m,-1)) {
+    const r=report(data,m);
+    if(!r.count) continue;
+    if(r.limit) {count++;within+=Number(r.left>=0);net+=r.left;}
+    rows.push(line('month',m,monthName(m),r.limit?diff(r.left).replace(' left',' under'):'No budget',
+      money(r.spent)+' spent of '+money(r.limit),meter(r.spent,r.limit)));
+  }
+  return '<h1>History</h1>'+(count?card('<h3>'+within+' of '+count+' months within budget</h3><strong>'+diff(net).replace(' left',' under')+'</strong>'):'')+
+    (rows.length?group(rows.join('')):card('Completed months with posted entries will appear here.'));
+}
+function schedule(p) {
+  const label=p.repeat.replace(' N ',' '+p.interval+' ');
+  return label+(!p.anchor && !['Monthly','Selected months','Twice monthly'].includes(p.repeat)?' · average':'')+(p.auto?' · automatic':'');
+}
+function plan() {
+  const plans=activePlans(data,current());
+  return row('<h1>Plan</h1>',btn('category','+ Category'))+'<p>'+monthName(current())+' targets · Changes apply from this month.</p>'+
+    (plans.length?kinds.map(kind=>{
+      const rows=plans.filter(p=>p.kind===kind);
+      return rows.length?'<h2>'+kind+'</h2>'+group(rows.map(p=>line('category',p.id,p.name,money(target(p,current())),schedule(p))).join('')):'';
+    }).join(''):emptyPlan());
+}
+function projects() {
+  const r=estimate(data);
+  return row('<h1>Projects</h1>',btn('project','+ Project'))+
+    (r.projects.length?card(row('Next month’s surplus',money(r.next))+row('12-month average',money(r.average)))+
+      r.projects.map((p,i)=>card(row('<h3>'+(i+1)+'. '+esc(p.name)+'</h3>',btn('project','Edit',p.id))+
+        '<small>Estimated start</small><strong class="good">'+(p.start==='ready'?'Ready now':p.start?monthName(p.start):'No date within 50 years')+'</strong>'+
+        meter(Math.min(p.saved,p.amount),p.amount)+row(money(p.saved)+' saved',money(p.remaining)+' to go')+
+        (i?btn('first','Make first',p.id):''))).join(''):card('<h2>When can we afford it?</h2><p>Set a cost and the amount you’ve saved.</p>'+btn('project','Add project')))+
+    '<p>Starting next month, planned income covers expenses and savings first. Shortfalls carry forward. Surplus funds projects in order. Start dates follow the month funding is complete. Update saved amounts manually.</p>'+btn('plan','Review plan');
+}
+const frequencies=['Disabled','Daily','Weekly','Every two weeks','Monthly','Custom'];
+const intervals=[0,1,7,14,30];
+function frequency() {return frequencies[intervals.indexOf(prefs.reminder)]||'Custom';}
+function elapsed() {return prefs.last?Math.max(0,Math.floor((Date.now()-Date.parse(prefs.last))/86400000)):null;}
+function due() {return prefs.reminder && (elapsed()===null || elapsed()>=prefs.reminder);}
+function configure() {
+  edit('Backup & lock',select('rate','Remind me in the app',frequencies,frequency())+
+    input('days','Custom interval in days',prefs.reminder||7,'number','min="1" max="3650" required')+
+    '<p>Monthly reminders use 30 days.</p>'+input('idle','Lock after inactivity (minutes)',prefs.idle,'number','min="1" max="1440" required')+
+    '<p>Automatic locking requires device encryption.</p>',async (_,v)=>{
+      await commit(data,{prefs:{...prefs,reminder:intervals[frequencies.indexOf(v.rate)]??Number(v.days),idle:Number(v.idle),changes:prefs.changes+1}});
+      return false;
+    });
+}
+function settings() {
+  return '<h1>Settings</h1>'+card(row('Dark mode',btn('theme',data.settings.dark?'Turn off':'Turn on'))+
+    row('Currency label',btn('currency',esc(data.settings.currency||'Set currency'))))+
+    card('<h2>Device protection</h2>'+(secret?row('Encrypted · locks after '+prefs.idle+' min',btn('lock','Lock now')):
+    '<p>Records are unencrypted on this device.</p>'+btn('encrypt','Enable encryption')))+
+    '<h2>Data &amp; Backups</h2>'+card(btn('backup','Create encrypted backup','','primary')+
+    '<p>Browser storage can be lost. Keep an encrypted copy off this device. Generation does not confirm that you saved the file.</p>'+
+    row('Last generated',prefs.last?esc(new Date(prefs.last).toLocaleString()):'Never')+
+    (prefs.last?row(elapsed()+' days ago',sizeText(prefs.size)+' · '+prefs.count+' records'):'')+
+    row('Changes since backup',prefs.changes)+row('Reminder',frequency()+(frequency()==='Custom'?' · '+prefs.reminder+' days':'')+(due()?' · due':''))+
+    btn('options','Reminders & auto-lock')+
+    '<label>Restore from backup<input id="backup" type="file" accept=".ledger"></label>'+
+    (hasSafety?btn('undo','Review recovery copy'):'') )+
+    card('<h3>Readable files</h3><p>These exports are unencrypted.</p>'+btn('json','Export JSON')+' '+btn('csv','Export CSV')+
+    '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
+    card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
+    '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
+    '<h3>Pocket Ledger 2.0.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+}
+async function storageInfo() {
+  const persistent=await navigator.storage?.persisted?.().catch(()=>false);
+  const stats=await navigator.storage?.estimate?.().catch(()=>null);
+  if($('#storage')) $('#storage').textContent=(persistent?'Persistent storage granted. ':'Storage may be reclaimed. ')+
+    (stats?'Origin uses about '+sizeText(stats.usage)+' of '+sizeText(stats.quota)+'.':'');
+  const reg=await navigator.serviceWorker?.getRegistration();
+  if($('#offline')) $('#offline').textContent=reg?.waiting?'Update ready. Close all app windows and reopen.':
+    navigator.serviceWorker?.controller?'Offline app ready. No update waiting.':'Connect once and reload to finish offline setup.';
+}
+function render() {
+  document.documentElement.classList.toggle('dark',data.settings.dark);
+  main.innerHTML=(page==='overview' && (!secret || due())?row(btn('settings',!secret?'Protect your ledger':'Backup due'),secret?btn('lock','Lock now'):(due()?btn('settings','Backup due'):'')):'')+({overview,activity,history,plan,projects,settings})[page]();
+  document.querySelectorAll('nav button').forEach(b=>{
+    if(b.dataset.action===page) b.setAttribute('aria-current','page');
+    else b.removeAttribute('aria-current');
+  });
+  $('[data-action=add]').setAttribute('aria-label',page==='projects'?'Add project':page==='plan'?'Add category':'Add transaction');
+  if(page==='settings') storageInfo().catch(()=>notice('Storage estimate unavailable.'));
+}
+function input(key,label,value='',type='text',options='') {
+  return '<label>'+label+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" '+options+'></label>';
+}
+const field=(key,label,val)=>input(key,label,val,'text','required maxlength="500"');
+const amount=(key,label,val)=>input(key,label,val==null?'':(val/100).toFixed(2),'number','required step="0.01" inputmode="decimal"');
+const toggle=(key,label,on)=>'<label><input type="checkbox" name="'+key+'" '+(on?'checked':'')+'>'+label+'</label>';
+function select(key,label,values,value) {
+  return '<label>'+label+'<select name="'+key+'">'+values.map(v=>'<option '+(v===value?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
+}
+const cents=s=>Math.round(Number(s)*100);
+function edit(title,html,save,label='Save') {
+  form.dataset.safety=String(title.startsWith('Edit ') || label==='Remove');
+  saveAction=save;
+  $('#fields').innerHTML='<h2>'+esc(title)+'</h2>'+html;
+  $('[role=alert]').textContent='';
+  const submit=$('button[type=submit]');
+  submit.textContent=label;
+  submit.classList.toggle('bad',['Remove','Replace all'].includes(label));
+  if(!dialog.open) dialog.showModal();
+  dialog.scrollTop=0;
+}
+function confirmChange(title,detail,save,label='Remove') {
+  if(dialog.open) {
+    const draft=Array.from($('#fields').children), previous=saveAction;
+    const top=dialog.scrollTop;
+    resume=()=>{
+      $('#fields').replaceChildren(...draft);
+      saveAction=previous;
+      form.dataset.safety='true';
+      resume=null;
+      $('[role=alert]').textContent='';
+      $('button[type=submit]').textContent='Save';
+      $('button[type=submit]').classList.remove('bad');
+      dialog.scrollTop=top;
+    };
+  }
+  edit(title,'<p>'+esc(detail)+'</p>',save,label);
+}
+function removeButton(action,p) {
+  return p.id?btn(action,'Remove',p.id,'bad'):'';
+}
+function changePlan(next,old,p) {
+  const m=current();
+  if(old) {
+    // Freeze payments already due before replacing the current schedule.
+    const ids=new Set(next.entries.map(e=>e.id));
+    for(const e of transactions(next,m)) {
+      if(e.id.startsWith(old.id+'@') && !ids.has(e.id)) next.entries.push(e);
+    }
+    if(old.from===m) next.plans=next.plans.filter(x=>x.id!==old.id);
+    else next.plans.find(x=>x.id===old.id).until=m;
+    if(p) {
+      for(const e of next.entries) {
+        if(e.date.startsWith(m) && e.category===old.name && e.kind===old.kind) e.category=p.name;
+      }
+      if(p.auto && old.auto && p.auto<=today()) p.auto=shiftDay(today());
+    }
+  }
+  if(p) next.plans.push(p);
+}
+function shiftDay(d) {
+  return new Date(Date.parse(d)+86400000).toISOString().slice(0,10);
+}
+function category(p={}) {
+  edit(p.id?'Edit category':'New category',field('name','Category name',p.name)+select('kind','Type',kinds,p.kind)+
+    amount('amount','Amount per payment',p.amount)+select('repeat','Repeats',repeats,p.repeat)+
+    input('interval','Interval',p.interval||1,'number','min="1" max="1200" required')+
+    input('months','Month numbers, separated by commas',(p.months||[]).join(','))+
+    input('anchor','Reference payment date',p.anchor,'date')+
+    input('second','Second day of month',p.second||15,'number','min="1" max="31" required')+
+    '<p>For irregular bills, choose a payment date to budget the full amount when due. Leave blank for a monthly average.</p>'+
+    toggle('automatic','Log automatically',p.auto)+input('auto','Log from',p.auto||today(),'date')+
+    '<p>Automatic payments are assumed paid. Do not enter them again. Changes keep payments already due.</p>'+
+    removeButton('removePlan',p),(next,v)=>{
+      if(v.automatic && (!v.auto || !v.anchor)) throw Error('Choose both dates for automatic logging.');
+      if(v.automatic && v.auto!==p.auto && v.auto.slice(0,7)<current()) throw Error('Start automatic logging this month or later.');
+      if(v.repeat==='Twice monthly' && (+v.anchor.slice(8)>27 || +v.second<=(+v.anchor.slice(8)||1)))
+        throw Error('Use a first day up to 27 and a later second day.');
+      const item={id:uid(),name:v.name.trim(),kind:v.kind,amount:cents(v.amount),from:current(),until:'',
+        repeat:v.repeat,anchor:v.anchor,interval:Number(v.interval),second:Number(v.second),
+        months:v.repeat==='Selected months'?v.months.split(',').map(Number):[],auto:v.automatic?v.auto:''};
+      changePlan(next,p.id?p:null,item);
+    });
+  const el=form.elements;
+  function options() {
+    el.interval.parentElement.hidden=!el.repeat.value.includes(' N ');
+    el.months.parentElement.hidden=el.repeat.value!=='Selected months';
+    el.second.parentElement.hidden=el.repeat.value!=='Twice monthly';
+    el.auto.parentElement.hidden=!el.automatic.checked;
+  }
+  el.repeat.onchange=el.automatic.onchange=options;
+  options();
+}
+function entry(e={}) {
+  const date=e.date||(month===current()?today():month+'-01');
+  const plans=activePlans(data,date.slice(0,7));
+  const options=[...new Set([e.category||filter,...plans.map(p=>p.name),'Other'].filter(Boolean))];
+  edit(e.id?'Edit transaction':'New transaction',amount('amount','Amount',e.amount)+
+    select('category','Category',options,e.category||filter)+select('kind','Type',kinds,e.kind)+
+    input('date','Date',date,'date','required')+input('name','Description (optional)',e.name,'text','maxlength="500"')+
+    toggle('pending','Pending',e.pending)+toggle('duplicate','Allow an identical transaction',false)+'<p>Use negative amounts for refunds. Check scheduled entries before adding a payment.</p>'+removeButton('removeEntry',e),(next,v)=>{
+      if(e.id?.includes('@') && v.date!==date) throw Error('Remove the scheduled entry first to change its date.');
+      const item={id:e.id||uid(),name:v.name.trim()||v.category,category:v.category,amount:cents(v.amount),kind:v.kind,date:v.date,pending:!!v.pending,skip:false};
+      if(!item.amount) throw Error('Enter a nonzero amount.');
+      if(!v.duplicate && transactions(data,item.date.slice(0,7)).some(x=>x.id!==item.id &&
+        ['name','date','amount','kind','category'].every(k=>x[k]===item[k])))
+        throw Error('Possible duplicate. Check Allow an identical transaction to continue.');
+      next.entries=next.entries.filter(x=>x.id!==e.id);
+      next.entries.push(item);
+    });
+  const choose=()=>{
+    form.elements.kind.value=plans.find(p=>p.name===form.elements.category.value)?.kind||'Expense';
+  };
+  form.elements.category.onchange=choose;
+  if(!e.id) choose();
+  if(e.id?.includes('@')) form.elements.date.readOnly=true;
+}
+function project(p={}) {
+  edit(p.id?'Edit project':'New project',field('name','Project name',p.name)+amount('amount','Estimated cost',p.amount)+
+    amount('saved','Already set aside',p.saved||0)+removeButton('removeProject',p),(next,v)=>{
+      const item={id:p.id||uid(),name:v.name.trim(),amount:cents(v.amount),saved:cents(v.saved)};
+      if(p.id) next.projects[next.projects.findIndex(x=>x.id===p.id)]=item;
+      else next.projects.push(item);
+    });
+}
+form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(submitting) return;
+  submitting=true;
+  const button=$('button[type=submit]');
+  button.disabled=true;
+  try {
+    const next=['Save','Remove'].includes(button.textContent)?structuredClone(data):null;
+    const result=await saveAction(next,Object.fromEntries(new FormData(form)));
+    if(result!==false) await commit(result||next,{safety:form.dataset.safety==='true'});
+  } catch(error) {fail(error);}
+  finally {submitting=false;button.disabled=false;}
+});
+dialog.addEventListener('cancel',event=>{
+  if(submitting || resume) event.preventDefault();
+  if(!submitting && resume) resume();
+});
+dialog.addEventListener('close',()=>{
+  if(dialog.open) return;
+  resume=saveAction=null;
+  $('#fields').replaceChildren();
+});
+document.addEventListener('change',event=>{
+  const t=event.target;
+  if(t.type==='month' && validMonth(t.value)) {month=t.value;filter='';render();}
+  if(t.type==='file') {
+    const file=t.files[0]; t.value='';
+    restore(file,t.id==="backup").catch(fail);
+  }
+});
+async function act(action,id) {
+  if(submitting||busy||!data) return;
+  if(action==='add') action=page==='projects'?'project':page==='plan'?'category':'entry';
+  const p=activePlans(data,current()).find(x=>x.id===id);
+  const e=id && shown.get(id);
+  const goal=data.projects.find(x=>x.id===id);
+  switch(action) {
+    case 'cancel':return resume?resume():dialog.close();
+    case 'plan':case 'settings':case 'activity':case 'projects':case 'overview':case 'history':
+      if(page==='overview' && action==='overview') month=current();
+      page=action; range=null;limit=50;filter='';break;
+    case 'earlier':case 'later': {
+      const m=shift(month,action==='earlier'?-1:1);
+      if(validMonth(m)) month=m;
+      filter='';break;
+    }
+    case 'month':month=id;page='overview';filter='';break;
+    case 'filter':range=null;page='activity';filter=id;break;
+    case 'entry':return entry(e||{});
+    case 'project':return project(goal);
+    case 'category':return category(p);
+    case 'removePlan':return confirmChange('Remove category?',p.name+' will leave this month and future plans. Past budgets and recorded transactions stay saved.',next=>changePlan(next,p,null));
+    case 'removeEntry':return confirmChange('Remove transaction?',e.name+' · '+money(e.amount),next=>{
+      next.entries=next.entries.filter(x=>x.id!==id);
+      if(id.includes('@')) next.entries.push({...e,skip:true});
+    });
+    case 'removeProject':return confirmChange('Remove project?',goal.name,next=>{next.projects=next.projects.filter(x=>x.id!==id);});
+    case 'first':return commit({...data,projects:[goal,...data.projects.filter(x=>x.id!==id)]});
+    case 'currency':return edit('Currency',input('currency','Three-letter currency code (optional)',data.settings.currency,'text','maxlength="3"')+
+      '<p>Changes labels only. All amounts use two decimal places.</p>',(next,v)=>{next.settings.currency=v.currency.trim().toUpperCase();});
+    case 'theme':return commit({...data,settings:{...data.settings,dark:!data.settings.dark}});
+    case 'persist':
+      if(navigator.storage?.persist) await navigator.storage.persist();
+      return storageInfo();
+    case 'lock':return lock();
+    case 'encrypt':return protect(true);
+    case 'backup':return protect(false);
+    case 'undo':return preview(await getSafety(),'Local recovery point');
+    case 'options':return configure();
+    case 'range':return periodEditor();
+    case 'more':limit+=50;break;
+    case 'json':case 'csv':return confirmChange('Readable export','Anyone with this file can read your private data. Save outside public folders.',()=>{
+      download(action==='json'?JSON.stringify(snapshot()):csv(data),action);
+      dialog.close();
+      return false;
+    },'Download');
+    default:return;
+  }
+  render(); window.scrollTo(0,0);
+}
+document.addEventListener('click',event=>{
+  const b=event.target.closest('[data-action]');
+  if(b) act(b.dataset.action,b.dataset.id||'').catch(fail);
+});
+if('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(page==='settings') storageInfo();});
+  navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(()=>notice('Offline setup failed. Reconnect and reload.'));
+}
