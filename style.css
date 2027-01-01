@@ -79,3 +79,10 @@ header button{padding-inline:8px}
 .shortcut small{direction:ltr;unicode-bidi:isolate}
 #banks .primary{width:100%;margin-top:12px}
 @media(max-width:365px){header .row{gap:2px}header img{width:28px;height:28px}header button{padding-inline:6px}}
+
+.entry-tabs{display:flex;padding:4px;background:var(--bg);border-radius:15px}
+.entry-tabs button{flex:1;padding:6px;color:var(--muted)}
+.entry-tabs [aria-pressed=true]{background:var(--paper);color:var(--accent);box-shadow:0 1px 4px #0001}
+.scanner{padding:12px 0 2px}
+.scanner button{display:block;width:100%;margin:8px 0;border:1px solid var(--line)}
+.scanner [role=status],.scan-review{background:var(--tint);color:var(--ink);border-radius:12px;padding:12px;margin:12px 0}

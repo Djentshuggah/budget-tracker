@@ -209,7 +209,7 @@ function settings() {
     '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
     card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
     '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
-    '<h3>Pocket Ledger 2.1.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+    '<h3>Pocket Ledger 2.2.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
 }
 async function storageInfo() {
   const persistent=await navigator.storage?.persisted?.().catch(()=>false);
@@ -344,7 +344,7 @@ function entry(e={}) {
     form.elements.kind.value=plans.find(p=>p.name===form.elements.category.value)?.kind||'Expense';
   };
   form.elements.category.onchange=choose;
-  if(!e.id) choose();
+  if(!e.id) {choose();attachScanner();}
   if(e.id?.includes('@')) form.elements.date.readOnly=true;
 }
 function project(p={}) {
@@ -357,7 +357,7 @@ function project(p={}) {
 }
 form.addEventListener('submit',async event=>{
   event.preventDefault();
-  if(submitting) return;
+  if(submitting || form.querySelector('.scanner:not([hidden])')) return;
   submitting=true;
   const button=$('button[type=submit]');
   button.disabled=true;

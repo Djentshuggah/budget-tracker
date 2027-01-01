@@ -1,12 +1,20 @@
 # Pocket Ledger
 
-A local-first expense tracker and project planner. It runs in a modern browser with no backend, accounts, analytics, external libraries or build step.
+A local-first expense tracker and project planner. It runs in a modern browser with no backend, accounts, analytics, external services or build step.
 
 ## Getting started
 
 Open the app over HTTPS. Open Plan to set category amounts, repeating payments and optional automatic logging. An anchored bill counts in the months when it falls due. Without a reference date, irregular bills use a monthly average. Automatic entries are calculated locally and assume a payment happened. Check Activity before adding a payment manually. An edited or removed automatic occurrence overrides just that one entry.
 
 Use the plus button to log spending. Negative amounts record refunds. Pending and future transactions stay out of posted totals. Select a month to review or preview a plan. History compares completed months with posted transactions. Changing a plan affects the current and future months. Projects use the surplus from full future months after planned spending and savings. Estimates assume projects are funded in order. No money moves automatically.
+
+## Scan a receipt
+
+Open a new transaction and select Scan receipt. Use the camera or choose an image. English text recognition runs locally. Review the draft, including the total, date, store and expense category. Correct any mistakes and select Save. An unclear date leaves the form date in place. Only an explicitly labeled total is suggested. A previously used expense category can be suggested for a matching description. Recurring and duplicate entries still need review.
+
+The app does not retain photos or the full recognized text. A camera or gallery may keep separate copies under the device's own settings. If recognition fails, try a clear upright crop in good lighting or use manual entry. The first online setup includes approximately 7 MB of local scanner resources. Modern browsers with WebAssembly and image decoding support are required for scanning.
+
+The bundled scanner uses unmodified tesseract.js-core 6.1.2 (LSTM JavaScript loader and WebAssembly) and the English model from tessdata_fast revision 88169441a5a6de8aa40939d709b3db1ab4270774. See OCR-LICENSE.txt for the Apache 2.0 license.
 
 ## Offline use
 
@@ -42,7 +50,7 @@ A .ledger file is UTF-8 JSON with format ledger-backup-1 and standard base64 fie
 
 ## Hosting and updates
 
-Keep a private archive of this release and the recovery instructions alongside separate encrypted backups. Serve the nine runtime files together at one stable HTTPS path with an index document and standard MIME types. Any static host works. For provider shutdown, use a cached installation to generate a backup while offline or restore a prior file on a replacement host. A trusted loopback static server can also run the extracted files. Direct file opening is unsupported.
+Keep a private archive of this release and the recovery instructions alongside separate encrypted backups. Serve all runtime files together at one stable HTTPS path with an index document and standard MIME types. Any static host works. For provider shutdown, use a cached installation to generate a backup while offline or restore a prior file on a replacement host. A trusted loopback static server can also run the extracted files. Direct file opening is unsupported.
 
 Before updates, test a restore and make a fresh backup. Deploy all assets together, bump the worker cache version and app version, then reopen online and check Settings. The worker retires only its own old caches. IndexedDB version 2 wraps version 1 records in an upgrade transaction. Close other windows if blocked. On failure retain the browser profile, retry with a compatible version and avoid clearing storage. Future migrations must preserve records and abort on validation failures. Do not downgrade a live database. Recover to a separate origin from a tested compatible backup.
 
