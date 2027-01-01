@@ -28,16 +28,30 @@ Choose **By category** to compare posted totals with the sum of each month's pla
 
 The comparison groups matching category names within each type, ignoring capitalization and surrounding spaces. A change in the target keeps earlier monthly targets intact. A different name appears separately. Transactions with no plan in the selected period are marked **Unplanned** and compared with zero.
 
+## Forecast
+
+**Forecast** uses the full plan for the current calendar month and the following 11 months. Each filled bar shows planned income minus expenses and savings for that month. Each outlined bar shows the running change through that month. Both series start from the same zero line and share a scale. Tap a month to see the income, expenses, savings and individual outflows.
+
+The running change starts at zero. If any projected month ends below zero, the opening balance shown would cover the deepest month-end shortfall. The forecast excludes bank balances, posted and pending transactions, project costs and payment timing within a month. The actual balance needed between paydays can differ.
+
 ## Sync by QR
 
 Use two trusted phones. Back up both ledgers first. Check Settings on each phone for Pocket Ledger 2.4.0 or later to share plans. Keep an existing pairing. If an older version is still open, visit online, close all app windows and reopen. Use the same currency on both phones. No currency conversion occurs. Enable device encryption on each phone under Sync or Settings. Use independent local passwords and keep each one safe.
 
 1. On the first phone tap Sync → Start pairing. On the second tap Sync → Scan pairing code and aim the rear camera at the first screen.
 2. Tap Scan reply on the first phone and scan the second screen. Compare the eight digits in person. Tap Numbers match on both only when identical. Cancel if they differ.
-3. Tap **Share updates**. The default sends transactions and the full plan. You can also choose **Plan only** or **Transactions only**. The month filter applies to transactions. You can share the plan even when the selected month has no transactions.
+3. Tap **Share updates**. The default sends one month of transactions and the full plan. For a full copy, choose **Transactions and plan → All months** on version 2.8.0 or later. You can also choose **Plan only** or **Transactions only**.
 4. Tap **Show QR code**. On the receiving phone tap **Scan updates**. Hold the entire code in view until the review appears. Codes repeat for larger transfers. Pause and advance manually if needed. With reduced motion enabled, use Play or Next.
-5. Choose how to handle the scan. To copy the entire plan and leave all transactions alone, use **Review plan replacement** as described below. To combine the ledgers, review the additions, edits and removals under **Merge updates**.
+5. Choose how to handle the scan. **Review full replacement** copies both complete lists. **Review plan replacement** leaves your transactions alone. **Merge updates** combines the ledgers.
 6. For a merge, **Use other phone for all plan conflicts** (version 2.4.1 or later) selects the sender's version of each conflict, including conflicting deletions. Categories unique to this phone stay in the plan. Open **Review individual plan choices** to make exceptions. Resolve transaction conflicts separately and tap **Import updates** to save. Swap roles and scan again to send changes and conflict decisions back. Rescanning the same versions does not duplicate them.
+
+### Replace the entire plan and transaction history
+
+Use version 2.8.0 or later on both phones. On the phone you want to copy, choose **Sync → Share updates → Transactions and plan → All months → Show QR code**. Keep both phones unlocked while the codes cycle. On the receiving phone, use **Scan updates → Review full replacement**. Check the counts, tick the confirmation and tap **Replace all**. This option is available even if a normal merge finds nothing new. A single month, a plan-only or transaction-only code and older transfers cannot authorize full replacement.
+
+This copies the sender's plan versions and stored transactions in order, including independent identical purchases, pending entries, refunds, future entries, edits, skips and saved automatic payments from earlier schedules. It removes receiver-only records and overwrites newer local changes. An empty full copy clears both lists. The currency label follows the sender, with no conversion. Projects, bank shortcuts, theme, device preferences, password and pairing stay on the receiving device. A local recovery copy replaces the previous undo point. Use **Settings → Review recovery copy** to inspect it before making further edits.
+
+Compare Overview and Activity using the same month and clear any Activity filters. Automatic payments are calculated through each phone's local date. Different local dates can also change spending pace. A normal merge preserves local-only items and can have a different order or protected payment history. For an exact match, use full replacement from a fresh scan.
 
 ### Replace the plan and keep your transactions
 
@@ -51,9 +65,9 @@ This action ignores any transactions in a combined transfer. Your recorded payme
 
 **Plans** include expense, income and savings categories, amounts, earlier versions, repeating schedules, automatic logging and saved changes or skips for those schedules. Each phone calculates automatic payments locally. Editing or removing a category preserves prior months. Changes to different categories merge independently. If both phones change the same category, or already have overlapping categories with the same name and type, the review lets you choose one version, including its associated payment history. Deletions are tracked from pairing or the upgrade to plan sharing. A missing category from before that point cannot be distinguished from a new category on the other phone.
 
-**Transactions** include manual and receipt entries, pending items, income, savings, descriptions and category labels. Choose the new month for a moved entry. Deletions use the last recorded month. Possible independent duplicates are skipped unless selected. When renaming a category, include the current month's transactions to send updated labels too. Choose **Transactions only** when sharing with version 2.3. Projects, settings, passwords and bank links stay on each device.
+**Transactions** include manual and receipt entries, pending items, income, savings, descriptions and category labels. Choose the new month for a moved entry. Deletions use the last recorded month. For a possible duplicate, choose **Add as a separate transaction** or **Skip this time**. When renaming a category, include the current month's transactions to send updated labels too. Choose **Transactions only** when sharing with version 2.3. Projects, settings, passwords and bank links stay on each device during a merge.
 
-Transfers are limited to 300 frames, 5000 records and 2 MB before compression. For large histories, send the plan separately and transactions one month at a time.
+Transfers are limited to 300 frames, 5000 records and 2 MB before compression. Oversized copies are rejected in full. For large histories, you can merge the plan and individual months separately. Partial transfers cannot replace the entire ledger.
 
 No sync server or network connection is required after installation. Camera permission is needed only to scan. Pairing exchanges public keys. Web Crypto uses P-256 ECDH, HKDF with SHA-256 and AES-256-GCM with a fresh random IV per transfer. The pairing key and revision counters stay inside the encrypted local ledger. Only a complete, authenticated transfer from this pairing can be reviewed. Application updates retain the pairing. Restoring an entire ledger with **Replace all** or changing devices requires pairing again. Pairing state is excluded from backups. Disconnect each phone separately to stop sharing. Disconnecting cannot remove data already imported on another phone.
 

@@ -12,7 +12,9 @@ const stub={addEventListener(){},querySelector(){return stub;}};
 const api=Function('document','window','navigator','indexedDB','setInterval',scripts+`
   return {blank,validate,current,today,shift,transactions,report,activePlans,changePlan,
     handshake,finishHandshake,verifyPair,trackEdits,outgoing,outgoingPlans,makeCodes,
-    collectFrame,receiveBatch,reviewChanges,applyChanges,replacePlan};
+    collectFrame,receiveBatch,reviewChanges,applyChanges,replacePlan,replaceLedger,
+    makeFullCodes,fullPacket,encodePacket,planProjection,
+    views(d,m){data=d;month=m;limit=5000;return [overview(),activity(),plan(),forecast()];}};
 `)(stub,stub,{},{open:()=>({})},()=>{});
 const now=api.current(), past=api.shift(now,-1);
 const plan=(id,name,extra={})=>({id,name,kind:'Expense',amount:50000,from:now,until:'',
@@ -65,6 +67,7 @@ async function replaceFrom(phone,frames) {
 }
 function apply(phone,items,conflict) {
   const picks=new Map(items.filter(i=>i.kind==='conflict').map(i=>[i.id,conflict]));
+  for(const item of items) if(item.kind==='possible') picks.set(item.id,'skip');
   const {next,pair}=api.applyChanges(phone.data,phone.pair,items,picks);
   phone.data=next;
   phone.pair=pair;
@@ -75,6 +78,17 @@ async function sync(a,b,conflict) {
   return items.map(i=>i.kind);
 }
 
+function roundTripQR(frames) {
+  return frames.map(frame=>{
+    const qr=encodeQR(frame,'raw',{border:4,ecc:'medium'}),width=qr.length*5;
+    const data=new Uint8ClampedArray(width*width*4).fill(255);
+    for(let y=0;y<width;y++) for(let x=0;x<width;x++) {
+      const pos=(y*width+x)*4;
+      if(qr[Math.floor(y/5)][Math.floor(x/5)]) data.fill(0,pos,pos+3);
+    }
+    return decodeQR({data,width,height:width});
+  });
+}
 test('combined transfer passes through the bundled QR encoder and decoder, with month filtering only for transactions',async()=>{
   const [a,b]=await phones(ledger([
     plan('food','Food',{from:past}),plan('salary','Salary',{kind:'Income',repeat:'Every two weeks',anchor:past+'-01'}),
@@ -84,15 +98,7 @@ test('combined transfer passes through the bundled QR encoder and decoder, with 
   a.data.settings.currency='CAD';
   const frames=await send(a);
   assert.ok(frames.length>1);
-  const codes=frames.map(frame=>{
-    const qr=encodeQR(frame,'raw',{border:4,ecc:'medium'}),width=qr.length*5;
-    const data=new Uint8ClampedArray(width*width*4).fill(255);
-    for(let y=0;y<width;y++) for(let x=0;x<width;x++) {
-      const pos=(y*width+x)*4;
-      if(qr[Math.floor(y/5)][Math.floor(x/5)]) data.fill(0,pos,pos+3);
-    }
-    return decodeQR({data,width,height:width});
-  });
+  const codes=roundTripQR(frames);
   assert.deepEqual(codes,frames);
   const items=await scan(b,codes);
   assert.equal(items.length,4);
@@ -199,7 +205,7 @@ test('first sync can take all conflicting plans while keeping local-only categor
   assert.deepEqual(await sync(a,b),[]);
 });
 
-test('full replacement takes all months and ignores additions, edits and deletions of transactions in a combined QR',async()=>{
+test('plan-only replacement takes all months and ignores additions, edits and deletions of transactions in a combined QR',async()=>{
   const old=plan('history','Fuel',{from:past,until:now});
   const [a,b]=await phones(ledger([old,plan('new','Rent'),plan('job','Salary',{kind:'Income'})],
     [entry('edit'),{...entry('removed'),name:'Shared'}]),
@@ -340,4 +346,212 @@ test('incomplete, malformed, duplicate or oversized plan updates fail before imp
   await assert.rejects(bad([['x',1,0,Array(5001).fill(group[3][0]),[]]]));
   await assert.rejects(api.receiveBatch({pieces:new Map(),count:1},b.pair));
   assert.deepEqual(b.data,ledger());
+});
+
+const full=phone=>api.makeFullCodes(phone.data,phone.pair);
+async function copyFrom(phone,frames) {
+  const changes=await decodeTransfer(phone,frames);
+  const {next,pair}=api.replaceLedger(phone.data,phone.pair,changes);
+  phone.data=next;
+  phone.pair=api.verifyPair(JSON.parse(JSON.stringify(pair)),next);
+}
+function assertAligned(a,b,months=[past,now]) {
+  assert.deepEqual(b.data.plans,a.data.plans);
+  assert.deepEqual(b.data.entries,a.data.entries);
+  assert.equal(b.data.settings.currency,a.data.settings.currency);
+  for(const m of months) {
+    assert.deepEqual(api.transactions(b.data,m),api.transactions(a.data,m));
+    assert.deepEqual(api.report(b.data,m),api.report(a.data,m));
+    assert.deepEqual(api.views(b.data,m),api.views(a.data,m));
+  }
+}
+
+test('full QR restores source order even with reversed IDs, duplicate purchases, history and schedule overrides',async()=>{
+  const day=past+'-01', opts={anchor:day,auto:day,from:past};
+  const plans=[plan('z','Food'),plan('a','Fuel'),plan('water','Water',opts),plan('rent','Rent',opts)];
+  const rows=[entry('b'),entry('a'),{...entry('refund',past+'-14'),amount:-411},
+    {...entry('waiting'),pending:true},{...entry('next',api.shift(now,1)+'-01'),kind:'Income'},
+    {...entry('water@'+day,day),category:'Water',skip:true},
+    {...entry('rent@'+day,day),category:'Rent',amount:377},
+    {...entry('gone@'+day,day),category:'Previous schedule',amount:212}];
+  const [a,b]=await phones(ledger(plans,rows),ledger([plan('extra','Personal'),...plans.slice().reverse()],
+    [...rows.slice().reverse(),entry('local')]));
+  a.data.settings.currency='CAD';
+  a.data.projects.push({id:'private',name:'Secret project',amount:150,saved:0});
+  b.data.settings.dark=true;
+  b.data.projects.push({id:'keep',name:'Local',amount:99,saved:0});
+  save(a,d=>{d.entries.push(d.entries.shift());});
+  replace(a,'z',plan('new','Food',{amount:42000}));
+  const before=structuredClone(b), frames=await full(a);
+  const codes=roundTripQR(frames);
+  assert.deepEqual(codes,frames);
+  const decoded=await decodeTransfer(b,codes);
+  assert.deepEqual(decoded.full.source.projects,[]);
+  assert.equal(decoded.full.clocks.material,undefined);
+  assert.deepEqual(b,before);
+  await copyFrom(b,codes);
+  assertAligned(a,b,[past,now,api.shift(now,1)]);
+  assert.equal(b.pair.material,before.pair.material);
+  assert.equal(b.data.settings.dark,true);
+  assert.deepEqual(b.data.projects,before.data.projects);
+  assert.deepEqual(await scan(b,codes),[]);
+  const clocks=structuredClone(b.pair);
+  await copyFrom(b,codes);
+  assert.deepEqual({...b.pair,last:clocks.last},clocks);
+  assertAligned(a,b);
+});
+
+test('full replacement repairs diverged automatic payments left by plan-only replacement, even with zero merge items',async()=>{
+  const day=past+'-01', auto={auto:day,anchor:day,from:past};
+  const [a,b]=await phones(ledger([plan('x','Rent',auto)]),ledger([plan('y','Other',auto)]));
+  await replaceFrom(b,await send(a,'plan'));
+  const frames=await full(a);
+  assert.deepEqual(await scan(b,frames),[]);
+  assert.notDeepEqual(api.transactions(a.data,now),api.transactions(b.data,now));
+  await copyFrom(b,frames);
+  assertAligned(a,b);
+  save(b,d=>d.entries.push({...api.transactions(d,now)[0],amount:2222}));
+  await sync(b,a);
+  assertAligned(a,b);
+  replace(a,'x',plan('next','Rent',{amount:777,auto:now+'-01',anchor:now+'-01'}));
+  await sync(a,b);
+  assertAligned(a,b);
+});
+
+test('overriding newer local edits and deletions rejects stale merges and still accepts subsequent edits in both directions',async()=>{
+  const [a,b]=await phones(ledger([plan('f','Food'),plan('c','Car')],[entry('older'),entry('gone',past+'-11')]));
+  await sync(a,b);
+  save(b,d=>{d.entries=[{...d.entries[0],amount:666},entry('only')];});
+  replace(b,'f',plan('changed','Travel'));
+  replace(b,'c',null);
+  const stale=await full(b);
+  await copyFrom(b,await full(a));
+  assertAligned(a,b);
+  await assert.rejects(scan(b,stale)); // A phone cannot scan its own transfer.
+  const back=await scan(a,await full(b));
+  assert.ok(back.every(i=>i.kind==='same'));
+  apply(a,back);
+  assertAligned(a,b);
+  assert.deepEqual(await scan(a,stale),[]);
+  save(a,d=>{d.entries[0].amount=120;});
+  save(b,d=>{d.entries[1].amount=333;});
+  await sync(a,b);
+  apply(a,await scan(a,await full(b)));
+  assertAligned(a,b);
+  assert.equal(b.data.entries[0].amount,120);
+  assert.equal(a.data.entries[1].amount,333);
+});
+
+test('one month, legacy combined, transaction-only and plan-only scans cannot replace an entire ledger',async()=>{
+  const [a,b]=await phones(ledger([plan('x','Rent')],[entry('x')]),ledger([plan('b','Other')],[entry('y')]));
+  const before=structuredClone(b);
+  for(const frames of [await send(a),await send(a,'both',''),await send(a,'entries',''),await send(a,'plan')])
+    await assert.rejects(copyFrom(b,frames));
+  assert.deepEqual(b,before);
+  const [empty,target]=await phones(ledger(),b.data);
+  await copyFrom(target,await full(empty));
+  assertAligned(empty,target);
+});
+
+test('merge explicitly resolves independent matching transactions and includes moved entries only in the new month',async()=>{
+  const [a,b]=await phones(ledger([],[entry('a')]),ledger([],[entry('b')]));
+  const items=await scan(b,await full(a));
+  assert.deepEqual(items.map(i=>i.kind),['possible']);
+  assert.throws(()=>api.applyChanges(b.data,b.pair,items,new Map()));
+  const choose=choice=>api.applyChanges(b.data,b.pair,items,new Map([['a',choice]]));
+  assert.equal(choose('skip').next.entries.length,1);
+  const {next,pair}=choose('add');
+  b.data=next;b.pair=pair;
+  assert.equal(b.data.entries.length,2);
+  assert.deepEqual(await scan(b,await full(a)),[]);
+  save(a,d=>{d.entries[0].date=past+'-15';});
+  assert.equal(api.outgoing(a.data,a.pair,now).length,0);
+  apply(b,await scan(b,await send(a,'entries',past)));
+  assert.equal(api.transactions(b.data,now).length,1);
+  assert.equal(api.transactions(b.data,past)[0].id,'a');
+});
+
+test('damaged, incomplete, wrong-pair and inconsistent full copies fail without changing either ledger',async()=>{
+  const [a,b]=await phones(ledger([plan('p','Food')],[entry('a'),entry('b')]),ledger([],[entry('z')]));
+  const before=structuredClone([a,b]), frames=await full(a);
+  const [,other]=await phones();
+  assert.ok(frames.length>1);
+  await assert.rejects(copyFrom(other,frames));
+  await assert.rejects(copyFrom(b,frames.slice(1)));
+  const index=frames[0].lastIndexOf(':')+1;
+  const broken=frames[0].slice(0,index)+(frames[0][index]==='A'?'B':'A')+frames[0].slice(index+1);
+  await assert.rejects(copyFrom(b,[broken,...frames.slice(1)]));
+  for(const corrupt of [
+    p=>p.pop(),p=>p[5].push(p[5][0]),p=>p[6].pop(),p=>p[7].pop(),
+    p=>p[6][0][1]=-1,p=>p[4][0].amount=-1,p=>p[2]='bad-date',p=>p[3]='bad code'
+  ]) {
+    const packet=structuredClone(api.fullPacket(a.data,a.pair));
+    corrupt(packet);
+    await assert.rejects(copyFrom(b,await api.encodePacket(packet,a.pair)));
+  }
+  assert.deepEqual([a,b],before);
+});
+
+test('acknowledging one overridden plan does not move it behind unchanged categories',async()=>{
+  const [a,b]=await phones(ledger([plan('one','Rent'),plan('two','Food'),plan('three','Car')]));
+  await sync(a,b);
+  replace(b,'one',plan('changed','Mortgage'));
+  await copyFrom(b,await full(a));
+  await sync(b,a);
+  assertAligned(a,b);
+});
+
+test('normal merge transfers a saved payment from a schedule already removed before pairing',async()=>{
+  const date=past+'-01', saved={...entry('old@'+date,date),category:'Old bill'};
+  const [a,b]=await phones(ledger([],[saved]));
+  await sync(a,b);
+  assertAligned(a,b);
+  save(b,d=>{d.entries[0].amount=3400;});
+  await sync(b,a);
+  assert.equal(api.report(a.data,past).spent,3400);
+  save(a,d=>{d.entries[0].skip=true;});
+  await sync(a,b);
+  assert.equal(api.transactions(b.data,past).length,0);
+  assertAligned(a,b);
+});
+
+test('large all-month copy with 800 UUIDs, deleted records, month moves, pending entries and identical dates',async()=>{
+  const rows=Array.from({length:800},(_,i)=>({
+    ...entry(crypto.randomUUID(),api.shift(now,-(i%24))+'-01'),
+    name:'Receipt '+(i%32),amount:i%11?-i-1:i*7+1,pending:i%9===0
+  }));
+  const [a,b]=await phones(ledger([plan('food','Food')],rows),ledger([],[entry('unrelated')]));
+  save(a,d=>{d.entries.splice(12,9);d.entries[34].date=now+'-02';d.entries.reverse();});
+  const codes=await full(a);
+  assert.ok(codes.length>100 && codes.length<=300);
+  await copyFrom(b,codes);
+  assertAligned(a,b,Array.from({length:24},(_,i)=>api.shift(now,-i)));
+  assert.deepEqual(await scan(b,codes),[]);
+  assert.equal(b.pair.versions.length,801);
+});
+
+test('repeated two-way overrides with additions, modifications, deletions and shuffled row order',async()=>{
+  const devices=await phones(ledger([plan('a','A')]),ledger([plan('b','B')]));
+  for(let i=0;i<40;i++) {
+    const from=devices[i%2],to=devices[1-i%2];
+    save(from,d=>{
+      d.entries.push({...entry('added'+i,i%3?api.today():past+'-01'),amount:i+100});
+      if(i%2) d.entries.reverse();
+      if(i%5===4) d.entries.splice(1,1);
+      if(i%4===1) d.plans.push(plan('p'+i,'Category '+i));
+      if(i%6===3) d.plans.reverse();
+    });
+    save(to,d=>{
+      if(d.entries.length) d.entries[0].amount+=400;
+      d.entries.push(entry('local'+i));
+    });
+    const codes=await full(from);
+    await copyFrom(to,codes);
+    assertAligned(from,to);
+    assert.deepEqual(await scan(to,codes),[]);
+    const ack=await scan(from,await full(to));
+    assert.ok(ack.every(i=>i.kind==='same'));
+    apply(from,ack);
+    assertAligned(from,to);
+  }
 });

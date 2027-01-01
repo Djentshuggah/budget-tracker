@@ -14,7 +14,8 @@ function shift(m,n) {
   const i = index(m)+n;
   return Math.floor(i/12)+'-'+pad(i%12+1);
 }
-const days = m => new Date(Number(m.slice(0,4)), Number(m.slice(5)),0).getDate();
+const days = m => new Date(Date.UTC(Number(m.slice(0,4)),Number(m.slice(5,7)),0)).getUTCDate();
+const calendarDay=d=>Date.UTC(+d.slice(0,4),+d.slice(5,7)-1,+d.slice(8))/86400000;
 const sum = (list,fn) => list.reduce((total,row) => total+fn(row),0);
 const validMonth = m => typeof m==='string' && /^(19|20|21)\d\d-(0[1-9]|1[0-2])$/.test(m);
 const validDate = d => typeof d==='string' && /^\d{4}-\d\d-\d\d$/.test(d) &&
@@ -26,7 +27,7 @@ function dates(p,m) {
   if (p.repeat==='Selected months' && !p.months.includes(+m.slice(5))) return [];
   if (p.repeat==='Weekly' || p.repeat==='Every two weeks') {
     const step = p.repeat==='Weekly'?7:14;
-    const delta = (Date.parse(a)-Date.parse(m+'-01'))/86400000;
+    const delta = calendarDay(a)-calendarDay(m+'-01');
     const result = [];
     for(let d=1+(delta%step+step)%step;d<=n;d+=step) result.push(d);
     return result;
@@ -67,32 +68,37 @@ function transactions(data,m,through=today()) {
   const seen = new Set(rows.map(e=>e.id));
   for(const p of activePlans(data,m))
     for(const e of automaticPayments(p,m,through)) if(!seen.has(e.id)) rows.push(e);
-  return rows.filter(e=>!e.skip).sort((a,b)=>b.date.localeCompare(a.date));
+  // ISO dates sort without a device locale. Keep stored order for ties.
+  return rows.filter(e=>!e.skip).sort((a,b)=>a.date===b.date?0:a.date>b.date?-1:1);
 }
 function cashFlow(income,expenses,savings) {
   return {income,expenses,savings,net:income-expenses-savings};
 }
 const isPosted=(e,through)=>!e.pending && e.date<=through;
+const entryKey=e=>categoryKey({kind:e.kind,name:e.category});
+function groupTotals(groups,field) {
+  const total=kind=>sum(groups,g=>g.kind===kind?g[field]:0);
+  return cashFlow(total('Income'),total('Expense'),total('Savings'));
+}
 function report(data,m,through=today()) {
   const rows = transactions(data,m,through);
   const posted = rows.filter(e=>isPosted(e,through));
   const groups = activePlans(data,m).map(p=>({...p,limit:target(p,m),spent:0,count:0}));
+  const byCategory=new Map(groups.map(g=>[categoryKey(g),g]));
   for(const e of posted) {
-    let g=groups.find(p=>p.kind===e.kind && p.name===e.category);
+    const key=entryKey(e);
+    let g=byCategory.get(key);
     if(!g) {
       g={kind:e.kind,name:e.category,limit:0,spent:0,count:0,repeat:'Unplanned'};
       groups.push(g);
+      byCategory.set(key,g);
     }
     g.spent+=e.amount;
     g.count++;
   }
   const expenses = groups.filter(g=>g.kind==='Expense');
   const fixed = g=>g.auto || g.repeat==='Selected months' || (g.anchor && g.repeat!=='Monthly');
-  const totals=field=>{
-    const total=kind=>sum(groups,g=>g.kind===kind?g[field]:0);
-    return cashFlow(total('Income'),total('Expense'),total('Savings'));
-  };
-  const planned=totals('limit'), actual=totals('spent');
+  const planned=groupTotals(groups,'limit'), actual=groupTotals(groups,'spent');
   const limit=planned.expenses, spent=actual.expenses;
   for(const g of expenses) g.reserved=fixed(g)?Math.max(0,g.limit-Math.max(0,g.spent)):0;
   const reserve=sum(expenses,g=>g.reserved);
@@ -129,8 +135,7 @@ function addCategoryMonth(categories,month,groups) {
   }
 }
 function categoryEntries(data,month,key,through=today()) {
-  return transactions(data,month,through).filter(e=>isPosted(e,through) &&
-    categoryKey({kind:e.kind,name:e.category})===key);
+  return transactions(data,month,through).filter(e=>isPosted(e,through) && entryKey(e)===key);
 }
 
 const canIncludeCurrentMonth=period=>period==='ytd'||period==='12m';
@@ -153,6 +158,22 @@ function cashHistory(data,period='ytd',through=today(),includeCurrentMonth=true)
     sum(months,r=>r[field].savings));
   return {start,end:months.length?end:null,months,categories:[...categories.values()],planned:totals('planned'),
     actual:totals('actual'),count:sum(months,r=>r.count)};
+}
+// Whole calendar months, including this one. Posted activity never stacks
+// on top of a plan target. The running change starts at zero.
+function planProjection(data,start=current()) {
+  const months=[];
+  let cumulative=0, lowest=null;
+  for(let i=0;i<12;i++) {
+    const month=shift(start,i);
+    const groups=activePlans(data,month).map(p=>({...p,limit:target(p,month)}));
+    const planned=groupTotals(groups,'limit');
+    cumulative+=planned.net;
+    const point={month,groups,planned,cumulative};
+    months.push(point);
+    if(!lowest || point.cumulative<lowest.cumulative) lowest=point;
+  }
+  return {months,net:cumulative,lowest,buffer:Math.max(0,-lowest.cumulative)};
 }
 function estimate(data) {
   let total=0, average=0;

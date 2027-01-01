@@ -16,7 +16,7 @@ function paymentBoundary(groups,day) {
   // The other phone can be a calendar day ahead of this one.
   return through>day?day:through;
 }
-function planGroups(d,versions=[],edit) {
+function planGroups(d,versions=[],edit,initial=false) {
   const groups=new Map(), owners=new Map();
   function add(key,x=0,y=0,through='') {
     const group={key,x,y,through,plans:[],scheduled:[]};
@@ -34,7 +34,15 @@ function planGroups(d,versions=[],edit) {
     group.plans.push(p);
   }
   for(const e of d.entries) {
-    const group=owners.get(scheduleId(e));
+    const id=scheduleId(e);
+    let group=owners.get(id);
+    // A schedule removed before pairing can leave a genuine stored payment
+    // with no live plan ID. Give it a clock at pairing, without reattaching
+    // history intentionally kept private by later plan-only replacements.
+    if(initial && id && !group) {
+      group=add(id);
+      owners.set(id,group);
+    }
     if(group && e.date>group.through) group.scheduled.push(e);
   }
   return groups;
@@ -48,7 +56,7 @@ function samePlan(a,b) {
 }
 function trackPlans(pair,old,next,edit) {
   const before=planGroups(old,pair.planVersions);
-  const after=planGroups(next,pair.planVersions,edit);
+  const after=planGroups(next,pair.planVersions,edit,pair.planVersions===undefined);
   for(const g of after.values()) {
     if(!samePlan(before.get(g.key),g)) [g.x,g.y]=nextVersion(pair.side,g.x,g.y);
   }
@@ -123,7 +131,7 @@ function preservePayments(before,after,entries,through) {
 // A transaction-only packet must never be interpreted as an empty plan.
 function replacePlan(d,pair,changes) {
   check(changes.hasPlan===true);
-  const plans=changes.plans.flatMap(g=>g.plans), entries=new Map(d.entries.map(e=>[e.id,e]));
+  const plans=changes.full?.source.plans||changes.plans.flatMap(g=>g.plans), entries=new Map(d.entries.map(e=>[e.id,e]));
   const through=today();
   preservePayments(d.plans,plans,entries,through);
   const next=validate({...d,plans,entries:[...entries.values()]});
@@ -212,10 +220,13 @@ function applyPlans(d,pair,items,choices,entries) {
     if(item.kind==='conflict') check(['keep','take'].includes(choice));
     const selected=choice==='keep'?item.local:item.remote;
     const through=item.through;
-    if(through) preservePayments(item.local.flatMap(g=>g.plans),selected.flatMap(g=>g.plans),entries,through);
-    for(const g of item.local) {
-      for(const p of g.plans) plans.delete(p.id);
-      for(const e of g.scheduled) entries.delete(e.id);
+    // Acknowledging equal records must not move them to the end of a list.
+    if(item.kind!=='same') {
+      if(through) preservePayments(item.local.flatMap(g=>g.plans),selected.flatMap(g=>g.plans),entries,through);
+      for(const g of item.local) {
+        for(const p of g.plans) plans.delete(p.id);
+        for(const e of g.scheduled) entries.delete(e.id);
+      }
     }
     const chosen=new Map(selected.map(g=>[g.key,g]));
     for(const {key,x,y} of item.versions) {

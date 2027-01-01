@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const source=readFileSync(new URL('../ledger.js',import.meta.url),'utf8');
-const {blank,validate,report,cashHistory,categoryEntries,categoryKey}=Function(source+
-  '\nreturn {blank,validate,report,cashHistory,categoryEntries,categoryKey};')();
+const {blank,validate,report,cashHistory,categoryEntries,categoryKey,planProjection}=Function(source+
+  '\nreturn {blank,validate,report,cashHistory,categoryEntries,categoryKey,planProjection};')();
 const plan=(name,kind,amount,more={})=>({
   id:name,name,kind,amount,from:'2026-01',until:'',repeat:'Monthly',anchor:'',interval:1,
   second:15,months:[],auto:'',...more
@@ -14,6 +14,78 @@ const entry=(date,category,kind,amount,more={})=>({
   id:'e'+(++serial),date,name:category,category,kind,amount,pending:false,skip:false,...more
 });
 const ledger=(plans,entries)=>validate({...blank(),plans,entries});
+
+test('the projection uses 12 whole plan months, handles an early deficit and ignores posted and pending activity',()=>{
+  const plans=[
+    plan('Pay','Income',250000),plan('Save','Savings',40000),plan('Rent','Expense',160000),
+    plan('Tax','Expense',140000,{repeat:'Selected months',months:[10]}),
+    plan('Old','Expense',30000,{until:'2026-10'}),
+    plan('New','Savings',10000,{from:'2027-01'})
+  ];
+  const d=ledger(plans,[entry('2026-10-03','Pay','Income',100000),entry('2026-10-02','Tax','Expense',120000,{pending:true})]);
+  const r=planProjection(d,'2026-10');
+  assert.deepEqual(r,planProjection(ledger(plans,[]),'2026-10'));
+  assert.equal(r.months.length,12);
+  assert.equal(r.months.at(-1).month,'2027-09');
+  assert.deepEqual(r.months.slice(0,4).map(m=>m.cumulative),[-90000,-40000,10000,50000]);
+  assert.equal(r.lowest.month,'2026-10');
+  assert.equal(r.buffer,90000);
+  assert.equal(r.net,370000);
+  for(const m of r.months) assert.deepEqual(m.planned,report(d,m.month,'2026-10-15').planned);
+});
+
+test('weekly, fortnightly, selected and averaged targets reconcile across leap day and monthly boundaries',()=>{
+  const d=ledger([
+    plan('Weekly','Income',10000,{from:'2024-01',anchor:'2024-02-01',repeat:'Weekly'}),
+    plan('Biweekly','Expense',5000,{from:'2024-01',anchor:'2024-02-01',repeat:'Every two weeks'}),
+    plan('Yearly','Savings',12000,{from:'2024-01',repeat:'Yearly'}),
+    plan('Fee','Expense',35000,{from:'2024-01',repeat:'Selected months',months:[3]})
+  ],[]);
+  const r=planProjection(d,'2024-02');
+  assert.deepEqual(r.months[0].planned,{income:50000,expenses:15000,savings:1000,net:34000});
+  assert.equal(r.months[1].planned.net,-6000);
+  assert.equal(r.buffer,0);
+  assert.equal(r.net,r.months.reduce((n,m)=>n+m.planned.net,0));
+  assert.equal(planProjection(blank(),'2026-12').net,0);
+});
+
+test('Overview credits matching expense labels as History does, keeping income and savings distinct',()=>{
+  const d=ledger([plan('Tax','Expense',10000,{repeat:'Selected months',months:[1]})],[
+    entry('2026-01-01',' tax ','Expense',4000),
+    entry('2026-01-02','TAX','Expense',1000),
+    entry('2026-01-02','Tax','Income',7000)
+  ]);
+  const r=report(d,'2026-01','2026-01-05');
+  assert.equal(r.expenses.length,1);
+  assert.equal(r.reserve,5000);
+  assert.equal(r.spent,5000);
+  assert.equal(r.actual.income,7000);
+});
+
+test('a recurring monthly shortfall builds up throughout the forecast',()=>{
+  const r=planProjection(ledger([plan('Pay','Income',10000),plan('Rent','Expense',9000),plan('Save','Savings',1500)],[]),'2026-08');
+  assert.ok(r.months.every(m=>m.planned.net===-500));
+  assert.equal(r.net,-6000);
+  assert.equal(r.buffer,6000);
+  assert.equal(r.lowest.month,'2027-07');
+});
+
+test('scheduled activity and targets agree through month ends, DST and leap years',()=>{
+  const start='2024-01';
+  const plans=[
+    ['Monthly','2024-01-31'],['Twice monthly','2024-01-14'],['Weekly','2024-01-01'],
+    ['Every two weeks','2024-01-01'],['Every N months','2024-01-31'],['Yearly','2024-02-29'],
+    ['Every N years','2024-02-29'],['Selected months','2024-01-31']
+  ].map(([repeat,anchor],i)=>plan('Bill'+i,'Expense',100,{from:start,auto:anchor,anchor,repeat,second:31,interval:2,months:[2,6,11]}));
+  const d=ledger(plans,[]);
+  const feb=report(d,'2024-02','2024-02-29');
+  assert.deepEqual(feb.groups.map(g=>g.spent),[100,200,400,200,0,100,100,100]);
+  for(const year of ['2024','2025','2026']) {
+    const r=cashHistory(d,year,'2027-01-01');
+    for(const m of r.months) assert.deepEqual(m.actual,m.planned);
+    assert.deepEqual(r.actual,r.planned);
+  }
+});
 
 test('remaining spending budget is distinct from posted cash after unpaid bills and remaining savings',()=>{
   const d=ledger([

@@ -19,7 +19,11 @@ function trackEdits(pair,old,next,planEdit) {
   return {...pair,versions:[...versions],planVersions:trackPlans(pair,old,next,planEdit)};
 }
 function verifyPair(pair,d) {
-  check([0,1].includes(pair.side) && decode(pair.material).length===32 && Array.isArray(pair.versions));
+  check([0,1].includes(pair.side) && decode(pair.material).length===32);
+  return verifyClocks(pair,d);
+}
+function verifyClocks(pair,d) {
+  check(Array.isArray(pair.versions));
   const ids=new Set();
   for(const [id,[x,y,date]] of pair.versions) {
     check(typeof id==='string' && /^[\w-]{1,120}$/.test(id) && !ids.has(id) && validDate(date) &&
@@ -64,9 +68,10 @@ async function compressBytes(bytes,unpack) {
 function outgoing(d,pair,period) {
   const entries=indexedEntries(d), rows=[];
   for(const [id,[a,b,date]] of pair.versions) {
-    if(period && !date.startsWith(period)) continue;
     const e=entries.get(id);
-    rows.push(e?[id,a,b,date,e.name,e.amount,e.kind,e.category,e.pending]:[id,a,b,date]);
+    const recorded=e?.date||date;
+    if(period && !recorded.startsWith(period)) continue;
+    rows.push(e?[id,a,b,recorded,e.name,e.amount,e.kind,e.category,e.pending]:[id,a,b,recorded]);
   }
   return rows;
 }
@@ -79,6 +84,45 @@ function checkSize(rows,plans,hasPlan) {
   }
   check(size<=5000);
 }
+// Only a full, explicitly labelled snapshot can authorize replacing both lists.
+// Keep source order and every stored row, including pinned or orphaned payments
+// that are intentionally outside normal plan merges. Never send pairing keys.
+function fullPacket(d,pair) {
+  // Carry live counters in entry order to avoid transmitting every UUID twice.
+  // Only deletions need their own ID and date.
+  const deleted=new Map(pair.versions), counts=[];
+  for(const e of d.entries) if(eligible(e)) {
+    const version=deleted.get(e.id);
+    check(version && version[2]===e.date);
+    counts.push(version.slice(0,2));
+    deleted.delete(e.id);
+  }
+  return [pair.side,'full-1',today(),d.settings.currency,d.plans,d.entries,counts,pair.planVersions,[...deleted]];
+}
+function readFullPacket(packet,expectedSide) {
+  const [side,format,day,currency,plans,entries,counts,planVersions,deleted]=packet;
+  check(packet.length===9 && format==='full-1' && side===expectedSide && validDate(day));
+  check([plans,entries,counts,planVersions,deleted].every(a=>Array.isArray(a) && a.length<=5000));
+  check(deleted.every(r=>Array.isArray(r)&&r.length===2&&Array.isArray(r[1])&&r[1].length===3&&validCounts(r[1][0],r[1][1])));
+  check(planVersions.every(r=>Array.isArray(r)&&r.length===2&&Array.isArray(r[1])&&[3,4].includes(r[1].length)));
+  check(plans.length+entries.length+deleted.length<=5000);
+  const source=validate({...blank(),settings:{currency,dark:false},plans,entries});
+  const versions=entries.filter(eligible).map((e,i)=>{
+    const v=counts[i];
+    check(Array.isArray(v)&&v.length===2&&validCounts(v[0],v[1]));
+    return [e.id,[v[0],v[1],e.date]];
+  });
+  check(versions.length===counts.length);
+  versions.push(...deleted);
+  const clocks=verifyClocks({side,versions,planVersions},source);
+  return {source,clocks,day};
+}
+async function makeFullCodes(d,pair) {
+  const packet=fullPacket(d,pair);
+  readFullPacket(packet,pair.side);
+  checkSize(outgoing(d,pair,''),outgoingPlans(d,pair),true);
+  return encodePacket(packet,pair);
+}
 async function makeCodes(rows,pair,period,plans=[],includeEmptyPlan=false) {
   const hasPlan=plans.length>0 || includeEmptyPlan;
   checkSize(rows,plans,hasPlan);
@@ -86,6 +130,9 @@ async function makeCodes(rows,pair,period,plans=[],includeEmptyPlan=false) {
   // rejects a combined packet instead of silently dropping its plan.
   const packet=[pair.side,period,rows];
   if(hasPlan) packet.push(plans);
+  return encodePacket(packet,pair);
+}
+async function encodePacket(packet,pair) {
   const bytes=encoder.encode(JSON.stringify(packet));
   if(bytes.length>2000000) throw Error('Too many changes. Choose one month.');
   let payload=bytes;
@@ -113,8 +160,15 @@ async function receiveBatch(batch,pair) {
   const body=Array.from({length:batch.count},(_,i)=>batch.pieces.get(i)).join('');
   let bytes=new Uint8Array(await crypto.subtle.decrypt(transferCipher(decode(batch.iv)),await transferKey(pair),decode(body)));
   if(bytes[0]===31 && bytes[1]===139) bytes=await compressBytes(bytes,true);
-  const packet=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-  check(Array.isArray(packet) && [3,4].includes(packet.length));
+  let packet=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  check(Array.isArray(packet));
+  let full=null;
+  if(packet[1]==='full-1') {
+    full=readFullPacket(packet,1-pair.side);
+    const {source,clocks}=full;
+    packet=[clocks.side,'',outgoing(source,clocks,''),outgoingPlans(source,clocks)];
+  }
+  check([3,4].includes(packet.length));
   const [side,period,rows,plans=[]]=packet;
   check(side===1-pair.side && (period==='' || validMonth(period)));
   const hasPlan=packet.length===4;
@@ -132,7 +186,35 @@ async function receiveBatch(batch,pair) {
   });
   const groups=readPlans(plans,d);
   validate(d);
-  return {entries:changes,plans:groups,hasPlan};
+  return {entries:changes,plans:groups,hasPlan,period,full};
+}
+
+// Keep clocks for removed records so an older scan cannot resurrect them.
+// A deliberate override of a newer local change must also win on a return scan.
+function replacementCounts(side,local,remote,same) {
+  const [a,b]=local||[0,0], [x,y]=remote||[0,0];
+  const counts=[Math.max(a,x),Math.max(b,y)];
+  return !same && (a>x || b>y)?nextVersion(side,...counts):counts;
+}
+function replaceLedger(d,pair,changes) {
+  check(changes.full && changes.hasPlan && changes.period==='');
+  const {source,clocks}=changes.full;
+  const next=validate({...d,settings:{...d.settings,currency:source.settings.currency},plans:source.plans,entries:source.entries});
+  const local=indexedEntries(d), incoming=indexedEntries(next);
+  const mergeClocks=(before,after,equal,removed)=>{
+    const prior=new Map(before), received=new Map(after), merged=[];
+    for(const id of new Set([...received.keys(),...prior.keys()])) {
+      const a=prior.get(id), b=received.get(id);
+      const counts=replacementCounts(pair.side,a,b,equal(id));
+      merged.push([id,[...counts,...(b?b.slice(2):[removed(a)])]]);
+    }
+    return merged;
+  };
+  const versions=mergeClocks(pair.versions,clocks.versions,id=>identical(local.get(id),incoming.get(id)),a=>a[2]);
+  const here=planGroups(d,pair.planVersions), there=planGroups(next,clocks.planVersions);
+  const planVersions=mergeClocks(pair.planVersions,clocks.planVersions,id=>samePlan(here.get(id),there.get(id)),()=>[]);
+  const updated=verifyPair({...pair,versions,planVersions,last:new Date().toISOString()},next);
+  return {next,pair:updated};
 }
 
 // Each phone increments only its own counter. Neither clock time nor scan order decides conflicts.
@@ -157,7 +239,10 @@ function applyChanges(d,pair,items,choices) {
     if(item.type==='plan') continue;
     const {id,entry,kind,local,counts,date}=item;
     const choice=choices.get(id);
-    if(kind==='possible' && choice!=='add') continue;
+    if(kind==='possible') {
+      check(['add','skip'].includes(choice));
+      if(choice==='skip') continue;
+    }
     if(kind==='conflict') check(['keep','take'].includes(choice));
     const resolved=kind==='conflict'?nextVersion(pair.side,...counts):counts;
     const value=choice==='keep'?local:entry;
@@ -182,12 +267,12 @@ function syncPage() {
     (secret?'<p>Start on one phone and choose Scan pairing code on the other. Only pair with someone you trust.</p>'+
     btn('pairStart','Start pairing','','primary')+' '+btn('pairScan','Scan pairing code'):
     '<p>Enable device encryption first to protect the pairing key. Each phone can have its own password.</p>'+btn('encrypt','Enable encryption','','primary')))+
-    '<p>Use the same currency on both phones. Plans include automatic payments. Projects, settings and bank shortcuts stay private.</p>';
+    '<p>Match currencies first. Full copies include the currency label. Projects, device preferences and bank shortcuts stay private.</p>';
   return heading+card(row('<h2>Paired</h2>','<small>'+esc(pairing.match)+'</small>')+
     '<p>'+(pairing.last?'Last import · '+esc(new Date(pairing.last).toLocaleString()):'Ready for your first transfer')+'</p>'+
     '<div class="sync-actions">'+btn('sendQr','Share updates','','primary')+btn('readQr','Scan updates')+'</div>')+
     card('<h3>Two-way updates</h3><p>Show a code on one phone and scan it on the other. Review changes, then swap roles to send changes back. Repeated scans skip records already received.</p>'+
-    '<p>Use version 2.5 or later on both phones for plan replacement. Match currencies first. Projects, settings and bank shortcuts stay private.</p>')+
+    '<p>For an exact copy, use version 2.8 or later on both phones. Share transactions and plan for all months, then review full replacement on the receiving phone.</p>')+
     btn('unpair','Disconnect phones','','bad');
 }
 const backSync=()=>btn('sync','Back to Sync');
@@ -235,16 +320,21 @@ async function comparePair(local,remote,side) {
   };
 }
 function chooseShare() {
-  let shareMonth=month, rows=[], plans=[], emptyPlan=false;
+  let shareMonth=month, rows=[], plans=[], emptyPlan=false, full=false;
   syncView('Share updates',card('<label>Share<select id="contents"><option value="both">Transactions and plan</option><option value="plan">Plan only</option><option value="entries">Transactions only</option></select></label>'+
     '<div id="transactionOptions"><label>Transaction period<select id="scope"><option>One month</option><option>All months</option></select></label>'+
     '<input type="month" id="shareMonth" aria-label="Month to share" min="1900-01" max="2199-12" value="'+month+'">'+
-    '<p>Includes descriptions and categories. Moved entries appear in their new month. Deletions use the last recorded month.</p></div>'+
+    '<p id="scopeInfo"></p></div>'+
     '<p id="planInfo">The full plan covers all months. It includes past versions, deletions, automatic schedules and saved changes to individual payments.</p>'+
     '<p id="summary" aria-live="polite"></p><button type="button" id="showCodes" class="primary">Show QR code</button>'));
   function update() {
     const contents=$('#contents').value, includeEntries=contents!=='plan', includePlan=contents!=='entries';
     const all=$('#scope').selectedIndex===1 || !includeEntries;
+    full=all && includePlan && includeEntries;
+    $('#scopeInfo').textContent=full?
+      'Full copy · Requires 2.8 or later on both phones. Includes all saved payments, skips, the plan and currency label. The other phone can merge or replace both lists.':
+      all?'All manual and scanned transactions. Automatic payments travel with the plan.':
+      'Only this month’s transactions. Moved entries use their new month. Choose Transactions and plan + All months for a full copy.';
     $('#transactionOptions').hidden=!includeEntries;
     $('#shareMonth').hidden=all;
     $('#planInfo').hidden=!includePlan;
@@ -263,26 +353,29 @@ function chooseShare() {
       summary.push(count+(count===1?' current category':' current categories'));
       if(plans.length && !count) summary.push('Includes plan history or removals');
     }
-    $('#summary').textContent=emptyPlan?'Your plan is empty. The other phone can choose to clear its plan.':
+    if(full) summary.push(data.entries.filter(e=>!eligible(e)).length+' saved payment overrides',
+      transactions(data,current()).length+' activity entries in '+monthName(current()));
+    $('#summary').textContent=full?summary.join(' · '):emptyPlan?'Your plan is empty. The other phone can choose to clear its plan.':
       !valid?'Choose a transaction month.':!rows.length && !plans.length?
       'Nothing to share for this selection.':summary.join(' · ');
-    $('#showCodes').disabled=!valid || !(rows.length || plans.length || emptyPlan);
+    $('#showCodes').disabled=!valid || !(rows.length || plans.length || emptyPlan || full);
   }
   $('#contents').onchange=$('#scope').onchange=$('#shareMonth').onchange=update;
-  $('#showCodes').onclick=()=>shareCodes(shareMonth,rows,plans,emptyPlan);
+  $('#showCodes').onclick=()=>shareCodes(shareMonth,rows,plans,emptyPlan,full);
   update();
 }
-async function shareCodes(period,rows,plans,emptyPlan) {
+async function shareCodes(period,rows,plans,emptyPlan,full) {
   const token=syncView('Share updates','<p>Encrypting…</p>');
   try {
-    const [frames,qr]=await Promise.all([makeCodes(rows,pairing,period,plans,emptyPlan),import('./index.js')]);
+    const codes=full?makeFullCodes(data,pairing):makeCodes(rows,pairing,period,plans,emptyPlan);
+    const [frames,qr]=await Promise.all([codes,import('./index.js')]);
     if(token!==session) return;
     const multi=frames.length>1;
     syncView('Share updates','<p>On the other phone tap Scan updates. '+(multi?'Hold steady until all frames arrive.':'')+'</p>'+
       canvasQR+'<div id="frame" aria-live="off"></div>'+
       (multi?'<div class="qr-controls"><button id="prev">Previous</button><button id="pause">Pause</button><button id="next">Next</button></div>':'')+
-      '<p>Encrypted'+(rows.length?' · '+(period?monthName(period):'All months'):'')+
-      (emptyPlan?' · Empty plan':plans.length?' · Full plan':'')+'</p>');
+      '<p>Encrypted'+(full?' · Full copy · All months':(rows.length?' · '+(period?monthName(period):'All months'):'')+
+      (emptyPlan?' · Empty plan':plans.length?' · Full plan':''))+'</p>');
     let i=0, interval;
     function draw(step=0) {
       i=(i+step+frames.length)%frames.length;
@@ -299,7 +392,9 @@ async function shareCodes(period,rows,plans,emptyPlan) {
       if(matchMedia('(prefers-reduced-motion: reduce)').matches) pause(); else play();
     }
     stopTransfer=()=>clearInterval(interval);
-  } catch {if(page==='sync' && data) syncError('Could not create codes. Try sharing the plan separately, sending one month of transactions or reconnecting to finish setup.');}
+  } catch {if(page==='sync' && data) syncError(full?
+    'Could not create a full copy. Check that both phones are updated. Large ledgers may exceed the 300-code limit. Smaller transfers support merges only.':
+    'Could not create codes. Try sharing the plan separately, sending one month of transactions or reconnecting to finish setup.');}
 }
 
 async function camera(mode,local) {
@@ -410,9 +505,35 @@ function confirmPlanReplacement(changes) {
       if(!v.agree) throw Error('Confirm plan replacement before continuing.');
       if(version!==revision || !pairing) throw Error('Ledger changed. Scan again.');
       const {next,pair}=replacePlan(data,pairing,changes);
-      await commit(next,{pair,safety:true,message:'Plan replaced. Transactions unchanged.'});
+      await commit(next,{pair,safety:true,verifyWrite:true,message:'Plan replaced. Transactions unchanged.'});
       return false;
     },'Replace plan');
+}
+function confirmLedgerReplacement(changes) {
+  if(busy || !changes.full) return;
+  const {source,day}=changes.full, version=revision;
+  const compare=(label,count)=>row(label,count(data)+' → '+count(source));
+  const incoming=new Set(source.entries.map(e=>e.id));
+  const removed=data.entries.filter(e=>!incoming.has(e.id)).length;
+  const currency=source.settings.currency;
+  edit('Replace plan and transactions?',
+    '<p>Copy every month from the other phone, including the order, pending entries, refunds and saved or skipped automatic payments.</p>'+
+    compare('Manual &amp; scanned',d=>d.entries.filter(eligible).length)+
+    compare('Saved payment overrides',d=>d.entries.filter(e=>!eligible(e)).length)+
+    compare('Plan versions',d=>d.plans.length)+
+    compare('Activity in '+monthName(day.slice(0,7)),d=>transactions(d,day.slice(0,7),day).length)+
+    '<p class="bad">This removes '+removed+' local-only saved records and overwrites newer changes. Local-only categories and their automatic payments will also disappear.</p>'+
+    (!source.plans.length&&!source.entries.length?'<p class="bad">The incoming ledger is empty. This clears all transactions and plans.</p>':'')+
+    (currency!==data.settings.currency?'<p class="bad">Currency label changes from '+(data.settings.currency||'none')+' to '+(currency||'none')+' for this ledger, including projects. No amounts will be converted.</p>':'')+
+    '<p>Your projects, bank shortcuts, pairing and device preferences stay here. A recovery copy replaces the previous undo point.</p>'+
+    toggle('agree','Replace all transactions and the entire plan on this phone',false),
+    async (_,v)=>{
+      if(!v.agree) throw Error('Confirm full replacement before continuing.');
+      if(version!==revision || !pairing) throw Error('Ledger changed. Scan again.');
+      const {next,pair}=replaceLedger(data,pairing,changes);
+      await commit(next,{pair,safety:true,verifyWrite:true,message:'Full copy saved and verified. All months replaced.'});
+      return false;
+    },'Replace all');
 }
 function showReview(changes) {
   const items=reviewChanges(data,pairing,changes);
@@ -423,7 +544,7 @@ function showReview(changes) {
     if(item.kind==='same') return '';
     const {kind,local,entry}=item;
     const controls=kind==='conflict'?'<label>Keep which version?<select data-pick="'+i+'"><option value="">Choose…</option><option value="keep">This phone</option><option value="take">Other phone</option></select></label>':
-      kind==='possible'?'<label><input data-pick="'+i+'" type="checkbox"> Add as a separate transaction</label>':'';
+      kind==='possible'?'<label>Same details as a local transaction<select data-pick="'+i+'"><option value="">Choose…</option><option value="add">Add as a separate transaction</option><option value="skip">Skip this time</option></select></label>':'';
     const title=({add:'New',edit:'Edit',delete:'Remove',possible:'Possible duplicate',conflict:'Both phones changed this'})[kind];
     if(item.type==='plan') {
       const plan=card('<h3>Plan · '+title+'</h3>'+
@@ -450,11 +571,22 @@ function showReview(changes) {
   const replacement=changes.hasPlan?card('<h3>Replace my plan only</h3>'+
     '<p>Remove categories unique to this phone and copy the full plan. Keep all transactions on this phone unchanged.</p>'+
     '<button type="button" id="replacePlanOnly">Review plan replacement</button>'):'';
-  syncView('Review changes',replacement+(changes.hasPlan && items.length?'<h2>Merge updates</h2>':'')+'<p>'+summary+'</p>'+
+  const complete=changes.full?card('<h3>Full copy · All months</h3>'+
+    '<p>'+changes.full.source.entries.filter(eligible).length+' manual or scanned transactions · '+
+    activePlans(changes.full.source,changes.full.day.slice(0,7)).length+' current categories</p>'+
+    '<p>Replace this phone’s plan and transactions with the other phone’s exact lists, including their order.</p>'+
+    (changes.full.day!==today()?'<p class="bad">Sender date '+changes.full.day+' differs from this phone. Check both dates. Automatic payments and pace depend on today’s date.</p>':'')+
+    '<button type="button" id="replaceLedger">Review full replacement</button>'):
+    '<p>'+(changes.period && changes.entries.length?'Transactions for '+monthName(changes.period)+' only. ':'')+
+    'For full replacement, share Transactions and plan → All months from version 2.8 or later.</p>';
+  syncView('Review changes',complete+replacement+(changes.hasPlan && items.length?'<h2>Merge updates</h2>':'')+
+    (changes.full?'<p>Merge keeps local-only items and any automatic payment history protected by a past plan-only replacement.</p>':'')+
+    '<p>'+summary+'</p>'+
     (pending?'<p>'+pending+'</p>':'')+
     (count('same')?'<p>Matching records will be marked as synced.</p>':'')+
     bulk+preview+(items.length?'<p>Import saves a local recovery copy first. This replaces the previous undo point.</p><button id="applyQr" class="primary">Import updates</button>':
       changes.hasPlan?'<h2>No updates to merge</h2>':'<h2>Already up to date</h2>'));
+  if(changes.full) $('#replaceLedger').onclick=()=>confirmLedgerReplacement(changes);
   if(changes.hasPlan) $('#replacePlanOnly').onclick=()=>confirmPlanReplacement(changes);
   if(!items.length) return;
   if(planConflicts.length) {
@@ -478,13 +610,14 @@ function showReview(changes) {
         const panel=el.closest('details');
         if(panel) panel.open=true;
         el.focus();
-        return notice('Resolve each conflict before importing.');
+        return notice('Choose what to do with each conflict or possible duplicate.');
       }
-      choices.set(items[+el.dataset.pick].id,el.type==='checkbox'?(el.checked?'add':'skip'):el.value);
+      choices.set(items[+el.dataset.pick].id,el.value);
     }
     try {
       const {next,pair}=applyChanges(data,pairing,items,choices);
-      await commit(next,{pair,safety:true,message:'Import complete'});
+      const skipped=[...choices.values()].filter(v=>v==='skip').length;
+      await commit(next,{pair,safety:true,verifyWrite:true,message:skipped?'Import complete · '+skipped+' possible duplicates skipped':'Import complete'});
     } catch(e) {fail(e);}
   };
 }

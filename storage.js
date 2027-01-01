@@ -166,6 +166,10 @@ async function commit(next,options={}) {
           if((read.result?.revision??0)!==revision) {stale=true;tx.abort();return;}
           if(safety) store.put(safety,'safety');
           store.put(record,'ledger');
+        if(options.verifyWrite) {
+          const verify=store.get('ledger');
+          verify.onsuccess=()=>{if(JSON.stringify(verify.result)!==JSON.stringify(record)) tx.abort();};
+        }
           if(options.safety) {
             const verify=store.get('ledger');
             verify.onsuccess=()=>{if(JSON.stringify(verify.result)!==JSON.stringify(record)) tx.abort();};

@@ -82,6 +82,25 @@ section,.card{background:var(--paper);border-radius:20px;border:1px solid var(--
 .net-plot path{stroke:var(--muted);stroke-width:1;vector-effect:non-scaling-stroke;opacity:.65}
 .net-detail{padding:10px 0;font-size:.88rem}
 .net-detail button{width:100%}
+.forecast-series{font-variant-numeric:tabular-nums}
+.forecast-key{display:flex;flex-wrap:wrap;gap:6px 18px;padding:15px 14px 0;font-weight:650;font-size:.86rem}
+.forecast-key span:before{content:"";display:inline-block;width:16px;height:7px;border-radius:3px;margin-right:6px;background:var(--accent);border:2px solid var(--accent)}
+.forecast-key span+span:before{background:transparent}
+.forecast-series>small{margin:6px 14px 12px}
+.forecast-month{border-top:1px solid var(--line)}
+.forecast-month summary{cursor:pointer;display:grid;align-items:center;grid-template-columns:4.7em 1fr 7em;gap:6px;padding:8px 14px;font-size:.87rem;font-weight:600;list-style:none}
+.forecast-month summary::-webkit-details-marker{display:none}
+.forecast-month summary>span:first-child:before{content:"›";color:var(--muted);margin-right:5px}
+.forecast-month[open] summary>span:first-child:before{content:"⌄"}
+.forecast-month[open] summary{background:var(--tint)}
+.forecast-month summary>span:last-child{text-align:right;line-height:24px;display:grid}
+.forecast-month summary>span:last-child>span+span{font-weight:400}
+.forecast-month .net-detail{padding:14px}
+.forecast-month h4{margin:14px 0 4px}
+.forecast-bar{width:100%;height:24px;stroke:none;fill:currentColor}
+.forecast-bar path{stroke:var(--muted);stroke-width:1;vector-effect:non-scaling-stroke;opacity:.6}
+.forecast-bar .running{stroke:currentColor;stroke-width:2;vector-effect:non-scaling-stroke;fill:none}
+@media(max-width:365px){.forecast-month summary{padding-inline:9px;font-size:.8rem}}
 @media(max-width:365px){.cash-table{font-size:.85rem}.net-key,.net-month summary{font-size:.82rem;column-gap:5px}.cash-reserves{font-size:.85rem}}
 progress{display:block;appearance:none;background:var(--line);border:0;width:100%;height:6px;border-radius:10px;overflow:hidden;margin:9px 0;--fill:var(--accent)}
 progress::-webkit-progress-bar{background:transparent}
@@ -164,7 +183,7 @@ header button{padding-inline:8px}
 .transfer h4{margin:12px 0 0;font-size:.9rem}
 .transfer .card p strong{font-size:1rem;color:var(--ink)}
 .transfer summary{cursor:pointer;color:var(--accent);font-size:.88rem;padding:6px 0}
-#takeAllPlans,#replacePlanOnly{width:100%}
+#takeAllPlans,#replacePlanOnly,#replaceLedger{width:100%}
 #fields summary{cursor:pointer;color:var(--accent);padding:10px 0}
 #planSelection:empty{display:none}
 #planConflicts>summary{padding:12px 0;font-weight:600}

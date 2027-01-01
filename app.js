@@ -106,7 +106,7 @@ function activity() {
   const rows=[];
   for(let m=range?range.to.slice(0,7):month;m>=(range?range.from.slice(0,7):month);m=shift(m,-1)) {
     for(const e of transactions(data,m)) {
-      if(filter && e.category!==filter) continue;
+      if(filter && entryKey(e)!==categoryKey({kind:'Expense',name:filter})) continue;
       if(range && (e.date<range.from || e.date>range.to ||
         !(e.name+' '+e.category).toLowerCase().includes(range.query.toLowerCase()))) continue;
       rows.push(e);
@@ -264,6 +264,39 @@ function plan() {
       return rows.length?'<h2>'+kind+'</h2>'+group(rows.map(p=>line('category',p.id,p.name,money(target(p,current())),schedule(p))).join('')):'';
     }).join(''):emptyPlan());
 }
+function forecast() {
+  const {months,net,lowest,buffer}=planProjection(data);
+  const heading='<h1>Forecast</h1>';
+  if(!months.some(r=>r.groups.length)) return heading+emptyPlan();
+  const peak=Math.max(1,...months.flatMap(r=>[Math.abs(r.planned.net),Math.abs(r.cumulative)]));
+  const negative=months.filter(r=>r.planned.net<0).length;
+  const bar=(value,running)=>{
+    const width=value?Math.max(2,Math.abs(value)/peak*98):0;
+    return '<svg viewBox="0 0 200 24" preserveAspectRatio="none" aria-hidden="true" class="forecast-bar '+tone(value)+'">'+
+      '<path d="M100 0V24"/>'+(width?'<rect x="'+(value<0?100-width:100)+'" y="5" width="'+width+
+        '" height="14" rx="3"'+(running?' class="running"':'')+'/>':'')+'</svg>';
+  };
+  const series=months.map(r=>{
+    const items=r.groups.filter(g=>g.kind!=='Income' && g.limit).sort((a,b)=>b.limit-a.limit);
+    return '<details class="forecast-month"><summary><span>'+shortMonth(r.month,true)+'</span>'+
+      '<span>'+bar(r.planned.net,false)+bar(r.cumulative,true)+'</span>'+
+      '<span><span class="'+tone(r.planned.net)+'"><span class="sr-only">Month </span>'+signed(r.planned.net)+'</span>'+
+      '<span class="'+tone(r.cumulative)+'"><span class="sr-only">Running </span>'+signed(r.cumulative)+'</span></span></summary>'+
+      '<div class="net-detail"><h3>'+monthName(r.month)+'</h3>'+cashTable(r,true)+
+      row('Running change','<b class="'+tone(r.cumulative)+'">'+money(r.cumulative)+'</b>')+
+      (items.length?'<h4>Expenses &amp; savings</h4>'+items.map(g=>row(esc(g.name)+(g.kind==='Savings'?' · Savings':''),money(g.limit))).join(''):'')+
+      '</div></details>';
+  }).join('');
+  const shortfalls=negative+(negative===1?' monthly shortfall':' monthly shortfalls');
+  return row(heading,btn('plan','Review plan','','push'))+
+    '<div class="hero cash-hero'+(net<0?' deficit':'')+'"><small>12-month net change</small>'+
+    '<strong>'+(net>0?'+':'')+money(net)+'</strong><small>'+monthName(months[0].month)+' – '+monthName(months[11].month)+'</small>'+
+    '<b>'+ (buffer?shortfalls+' · An opening balance of '+money(buffer)+' covers the low point in '+monthName(lowest.month)+'.':
+      negative?shortfalls+' covered by earlier surpluses.':'No monthly shortfalls')+'</b></div>'+
+    '<p>Planned income − expenses − savings. Starts at zero and includes this whole month. Actual balances and transactions are excluded.</p>'+
+    '<section class="forecast-series"><div class="forecast-key"><span>Monthly net</span><span>Running total</span></div>'+
+    '<small>Tap a month for the breakdown. Both bars use the same scale.</small>'+series+'</section>';
+}
 function projects() {
   const r=estimate(data);
   return row('<h1>Projects</h1>',btn('project','+ Project'))+
@@ -356,7 +389,7 @@ function settings() {
     '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
     card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
     '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
-    '<h3>Pocket Ledger 2.7.2</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+    '<h3>Pocket Ledger 2.8.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
 }
 async function storageInfo() {
   const persistent=await navigator.storage?.persisted?.().catch(()=>false);
@@ -367,10 +400,19 @@ async function storageInfo() {
   if($('#offline')) $('#offline').textContent=reg?.waiting?'Update ready. Close all app windows and reopen.':
     navigator.serviceWorker?.controller?'Offline app ready. No update waiting.':'Connect once and reload to finish offline setup.';
 }
+let renderedDay=today();
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden || !data || dialog.open || busy || page==='sync' || page==='settings') return;
+  const day=today();
+  if(renderedDay===day) return;
+  if(month===renderedDay.slice(0,7)) month=day.slice(0,7);
+  render();
+});
 function render() {
   endTransfer();
+  renderedDay=today();
   document.documentElement.classList.toggle('dark',data.settings.dark);
-  main.innerHTML=(page==='overview' && (!secret || due())?row(btn('settings',!secret?'Protect your ledger':'Backup due'),secret?btn('lock','Lock now'):(due()?btn('settings','Backup due'):'')):'')+({overview,activity,history,plan,projects,settings,sync:syncPage})[page]();
+  main.innerHTML=(page==='overview' && (!secret || due())?row(btn('settings',!secret?'Protect your ledger':'Backup due'),secret?btn('lock','Lock now'):(due()?btn('settings','Backup due'):'')):'')+({overview,activity,history,plan,projects,forecast,settings,sync:syncPage})[page]();
   document.querySelectorAll('nav button').forEach(b=>{
     if(b.dataset.action===page) b.setAttribute('aria-current','page');
     else b.removeAttribute('aria-current');
@@ -573,7 +615,7 @@ async function act(action,id) {
       render();
       $('.history-switch [aria-pressed=true]').focus({preventScroll:true});
       return;
-    case 'sync':case 'plan':case 'settings':case 'activity':case 'projects':case 'overview':case 'history':
+    case 'sync':case 'plan':case 'settings':case 'activity':case 'projects':case 'forecast':case 'overview':case 'history':
       if(page==='overview' && action==='overview') month=current();
       page=action; range=null;limit=50;filter='';break;
     case 'earlier':case 'later': {
