@@ -37,7 +37,7 @@ async function unseal(box,secret,format) {
     return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
   } catch {throw Error('Incorrect password or damaged file. Nothing changed.');}
 }
-const defaults=()=>({idle:5,reminder:7,last:'',size:0,count:0,changes:0,banks:[]});
+const defaults=()=>({idle:5,reminder:7,last:'',size:0,count:0,changes:0,banks:[],forecastBalance:null});
 let prefs=defaults(), secret=null, busy=false, lastActive=Date.now(), hasSafety=false;
 const countRecords=d=>d.entries.length+d.plans.length+d.projects.length;
 const bytesOf=x=>new Blob([JSON.stringify(x)]).size;
@@ -47,7 +47,14 @@ function checked(value) {
   validate(value.data);
   const p=value.prefs;
   if(p && !Object.hasOwn(p,'banks')) p.banks=[];
+  if(p && !Object.hasOwn(p,'forecastBalance')) p.forecastBalance=null;
   exact(p,Object.keys(defaults()));
+  if(p.forecastBalance!==null) {
+    const b=p.forecastBalance;
+    exact(b,['month','amount','includesSaved']);
+    check(validMonth(b.month) && Number.isSafeInteger(b.amount) && Math.abs(b.amount)<100000000000 &&
+      typeof b.includesSaved==='boolean');
+  }
   check(Array.isArray(p.banks) && p.banks.length<=30);
   const destinations=new Set();
   for(const b of p.banks) {
@@ -166,11 +173,7 @@ async function commit(next,options={}) {
           if((read.result?.revision??0)!==revision) {stale=true;tx.abort();return;}
           if(safety) store.put(safety,'safety');
           store.put(record,'ledger');
-        if(options.verifyWrite) {
-          const verify=store.get('ledger');
-          verify.onsuccess=()=>{if(JSON.stringify(verify.result)!==JSON.stringify(record)) tx.abort();};
-        }
-          if(options.safety) {
+          if(options.verifyWrite || options.safety) {
             const verify=store.get('ledger');
             verify.onsuccess=()=>{if(JSON.stringify(verify.result)!==JSON.stringify(record)) tx.abort();};
           }

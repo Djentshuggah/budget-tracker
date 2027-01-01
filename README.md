@@ -6,7 +6,7 @@ A local-first expense tracker and project planner. It runs in a modern browser w
 
 Open the app over HTTPS. Open Plan to set category amounts, repeating payments and optional automatic logging. An anchored bill counts in the months when it falls due. Without a reference date, irregular bills use a monthly average. Automatic entries are calculated locally and assume a payment happened. Check Activity before adding a payment manually. An edited or removed automatic occurrence overrides just that one entry.
 
-Use the plus button to log spending. Negative amounts record refunds. Pending and future transactions stay out of posted totals. Select a month to review or preview a plan. Changing a plan affects the current and future months. Projects use the surplus from full future months after planned spending and savings. Estimates assume projects are funded in order. No money moves automatically.
+Use the plus button to log spending. Negative amounts record refunds. Pending and future transactions stay out of posted totals. Select a month to review or preview a plan. Changing a plan affects the current and future months. Projects use the optional starting balance from Forecast and planned cash after expenses and savings. Estimates assume projects are funded in order. No money moves automatically.
 
 ## Expense budget and cash flow
 
@@ -30,9 +30,17 @@ The comparison groups matching category names within each type, ignoring capital
 
 ## Forecast
 
-**Forecast** uses the full plan for the current calendar month and the following 11 months. Each filled bar shows planned income minus expenses and savings for that month. Each outlined bar shows the running change through that month. Both series start from the same zero line and share a scale. Tap a month to see the income, expenses, savings and individual outflows.
+**Forecast** uses the full plan for the current calendar month and the following 11 months. Filled bars show monthly income minus expenses and savings. Outlined bars show projected month-end balances if a starting balance is set, or running net change from zero otherwise. Both series share a scale. Tap a month to see the calculation and individual outflows.
 
-The running change starts at zero. If any projected month ends below zero, the opening balance shown would cover the deepest month-end shortfall. The forecast excludes bank balances, posted and pending transactions, project costs and payment timing within a month. The actual balance needed between paydays can differ.
+Tap **Starting balance → Add balance** and enter the account balance at the beginning of this month, before any of this month's transactions. A zero or negative balance is valid. The forecast adds each full month's planned net cash once. For example, a starting balance of 2,000 and planned net cash of −150 give an end balance of 1,850. Project purchases and payment timing within a month are excluded.
+
+When a new month begins, the opening balance carries forward using posted income minus expenses and savings from completed months. Pending items are excluded. Tap **Starting balance** to update the figure for the current month or clear it. The balance is a local preference included in encrypted backups and JSON snapshots. It stays on this phone during QR sync.
+
+### Project funding
+
+With a starting balance, Projects allocates the available cash in priority order, followed by planned net cash from the current month onward. If the balance includes money recorded as **Already set aside**, tick the box in the balance editor. This reserves those amounts before distributing the rest. Leave the box clear for project savings held separately. Each project's saved amount reduces its own remaining cost in either case.
+
+Projects covered by starting cash are marked **Funded at month start**. Later estimates show the month after the required amount is reached. The dates do not reserve a buffer for later shortfalls. Check the low point in Forecast before deciding to spend. With the balance cleared, Projects starts from next month's plan. Estimates do not create transactions or change saved amounts.
 
 ## Sync by QR
 

@@ -264,11 +264,41 @@ function plan() {
       return rows.length?'<h2>'+kind+'</h2>'+group(rows.map(p=>line('category',p.id,p.name,money(target(p,current())),schedule(p))).join('')):'';
     }).join(''):emptyPlan());
 }
+function saveForecastBalance(forecastBalance) {
+  return commit(data,{prefs:{...prefs,forecastBalance,changes:prefs.changes+1},verifyWrite:true,
+    message:forecastBalance?'Forecast and Projects updated':'Starting balance cleared'});
+}
+function editForecastBalance() {
+  const start=current(), saved=prefs.forecastBalance;
+  const opening=openingForMonth(data,saved,start);
+  edit('Starting balance',
+    input('opening','Balance at the start of '+monthName(start)+(data.settings.currency?' ('+data.settings.currency+')':''),
+      opening===null?'':(opening/100).toFixed(2),'number','required step="0.01" min="-999999999.99" max="999999999.99" inputmode="decimal"')+
+    '<p>Use the balance before this month’s income, expenses and savings. Each new month carries forward the previous month’s posted net cash.</p>'+
+    toggle('includesSaved','This account includes money already set aside for projects',saved?.includesSaved)+
+    '<p>Tick this to keep those savings reserved for their projects. This balance stays on this device and in your backups.</p>'+
+    (saved?btn('clearForecastBalance','Clear starting balance','','bad'):''),
+    async (_,v)=>{
+      if(current()!==start) throw Error('The month changed. Reopen Starting balance.');
+      const amount=cents(v.opening);
+      if(!v.opening || !Number.isSafeInteger(amount) || Math.abs(amount)>=100000000000)
+        throw Error('Enter a valid opening balance.');
+      await saveForecastBalance({month:start,amount,includesSaved:!!v.includesSaved});
+      return false;
+    },'Save balance');
+}
 function forecast() {
-  const {months,net,lowest,buffer}=planProjection(data);
-  const heading='<h1>Forecast</h1>';
-  if(!months.some(r=>r.groups.length)) return heading+emptyPlan();
-  const peak=Math.max(1,...months.flatMap(r=>[Math.abs(r.planned.net),Math.abs(r.cumulative)]));
+  const start=current(), saved=prefs.forecastBalance;
+  const {months,net,lowest,buffer,opening}=planProjection(data,start,saved);
+  const hasBalance=opening!==null, final=months.at(-1);
+  const heading=row('<h1>Forecast</h1>',btn('plan','Review plan','','push'));
+  const balanceButton=group(btn('forecastBalance',
+    row('Starting balance','<span class="'+(opening<0?'bad':'good')+'">'+(hasBalance?money(opening)+' · Edit':'+ Add balance')+'</span>')+
+    (hasBalance && saved.month<start?'<small>Carried forward from '+monthName(saved.month)+' using posted net cash.</small>':''),
+    '','line forecast-balance'));
+  if(!months.some(r=>r.groups.length) && !hasBalance) return heading+balanceButton+emptyPlan();
+  const peak=Math.max(1,...months.flatMap(r=>[Math.abs(r.planned.net),Math.abs(r.closing)]));
+  const secondLabel=hasBalance?'End balance':'Running total';
   const negative=months.filter(r=>r.planned.net<0).length;
   const bar=(value,running)=>{
     const width=value?Math.max(2,Math.abs(value)/peak*98):0;
@@ -279,33 +309,47 @@ function forecast() {
   const series=months.map(r=>{
     const items=r.groups.filter(g=>g.kind!=='Income' && g.limit).sort((a,b)=>b.limit-a.limit);
     return '<details class="forecast-month"><summary><span>'+shortMonth(r.month,true)+'</span>'+
-      '<span>'+bar(r.planned.net,false)+bar(r.cumulative,true)+'</span>'+
+      '<span>'+bar(r.planned.net,false)+bar(r.closing,true)+'</span>'+
       '<span><span class="'+tone(r.planned.net)+'"><span class="sr-only">Month </span>'+signed(r.planned.net)+'</span>'+
-      '<span class="'+tone(r.cumulative)+'"><span class="sr-only">Running </span>'+signed(r.cumulative)+'</span></span></summary>'+
-      '<div class="net-detail"><h3>'+monthName(r.month)+'</h3>'+cashTable(r,true)+
+      '<span class="'+tone(r.closing)+'"><span class="sr-only">'+secondLabel+' </span>'+(hasBalance?postedText(r.closing):signed(r.closing))+'</span></span></summary>'+
+      '<div class="net-detail"><h3>'+monthName(r.month)+'</h3>'+
+      (hasBalance?row('Opening balance',money(r.closing-r.planned.net)):'')+cashTable(r,true)+
+      (hasBalance?row('End balance','<b class="'+tone(r.closing)+'">'+money(r.closing)+'</b>'):'')+
       row('Running change','<b class="'+tone(r.cumulative)+'">'+money(r.cumulative)+'</b>')+
-      (items.length?'<h4>Expenses &amp; savings</h4>'+items.map(g=>row(esc(g.name)+(g.kind==='Savings'?' · Savings':''),money(g.limit))).join(''):'')+
+      (items.length?'<h4>Expenses &amp; savings</h4>'+items.map(g=>row(esc(g.name)+(g.kind==='Savings' && g.name.toLowerCase()!=='savings'?' · Savings':''),money(g.limit))).join(''):'')+
       '</div></details>';
   }).join('');
   const shortfalls=negative+(negative===1?' monthly shortfall':' monthly shortfalls');
-  return row(heading,btn('plan','Review plan','','push'))+
-    '<div class="hero cash-hero'+(net<0?' deficit':'')+'"><small>12-month net change</small>'+
-    '<strong>'+(net>0?'+':'')+money(net)+'</strong><small>'+monthName(months[0].month)+' – '+monthName(months[11].month)+'</small>'+
-    '<b>'+ (buffer?shortfalls+' · An opening balance of '+money(buffer)+' covers the low point in '+monthName(lowest.month)+'.':
-      negative?shortfalls+' covered by earlier surpluses.':'No monthly shortfalls')+'</b></div>'+
-    '<p>Planned income − expenses − savings. Starts at zero and includes this whole month. Actual balances and transactions are excluded.</p>'+
-    '<section class="forecast-series"><div class="forecast-key"><span>Monthly net</span><span>Running total</span></div>'+
+  const summary=hasBalance?(negative?shortfalls+' · ':'')+'Lowest month-end '+money(lowest.closing)+' in '+monthName(lowest.month):
+    buffer?shortfalls+' · An opening balance of '+money(buffer)+' covers the low point in '+monthName(lowest.month)+'.':
+    negative?shortfalls+' covered by earlier surpluses.':'No monthly shortfalls';
+  return heading+
+    '<div class="hero cash-hero'+(final.closing<0?' deficit':'')+'"><small>'+
+    (hasBalance?'Projected balance · '+monthName(final.month):'12-month net change')+'</small>'+
+    '<strong>'+(!hasBalance && net>0?'+':'')+money(final.closing)+'</strong><small>'+
+    (hasBalance?'12-month net change · '+(net>0?'+':'')+money(net):monthName(start)+' – '+monthName(final.month))+'</small>'+
+    '<b class="'+(buffer?'bad':'')+'">'+summary+'</b></div>'+balanceButton+
+    '<p>Planned income − expenses − savings. Includes this whole month. Project purchases are excluded.</p>'+
+    '<section class="forecast-series"><div class="forecast-key"><span>Monthly net</span><span>'+secondLabel+'</span></div>'+
     '<small>Tap a month for the breakdown. Both bars use the same scale.</small>'+series+'</section>';
 }
 function projects() {
-  const r=estimate(data);
+  const r=estimate(data,current(),prefs.forecastBalance);
+  const hasBalance=r.opening!==null;
+  const funds=hasBalance?row('Starting balance',money(r.opening))+
+    (r.reserved?row('Reserved for projects',money(-r.reserved))+row('Available at start',money(r.available)):''):'';
   return row('<h1>Projects</h1>',btn('project','+ Project'))+
-    (r.projects.length?card(row('Next month’s surplus',money(r.next))+row('12-month average',money(r.average)))+
+    (r.projects.length?card(funds+row('Next month’s net cash',money(r.next))+row('12-month average',money(r.average))+
+      btn('forecast',hasBalance?'View forecast':'Add starting balance in Forecast'))+
       r.projects.map((p,i)=>card(row('<h3>'+(i+1)+'. '+esc(p.name)+'</h3>',btn('project','Edit',p.id))+
-        '<small>Estimated start</small><strong class="good">'+(p.start==='ready'?'Ready now':p.start?monthName(p.start):'No date within 50 years')+'</strong>'+
-        meter(Math.min(p.saved,p.amount),p.amount)+row(money(p.saved)+' saved',money(p.remaining)+' to go')+
+        '<small>Estimated start</small><strong class="good">'+(p.start==='ready'?(p.fromBalance?'Funded at month start':'Ready now'):p.start?monthName(p.start):'No date within 50 years')+'</strong>'+
+        meter(Math.min(p.saved+p.fromBalance,p.amount),p.amount)+
+        (p.fromBalance?row('From starting balance',money(p.fromBalance)):'')+
+        row(money(p.saved)+' saved',money(p.remaining-p.fromBalance)+' to go')+
         (i?btn('first','Make first',p.id):''))).join(''):card('<h2>When can we afford it?</h2><p>Set a cost and the amount you’ve saved.</p>'+btn('project','Add project')))+
-    '<p>Starting next month, planned income covers expenses and savings first. Shortfalls carry forward. Surplus funds projects in order. Start dates follow the month funding is complete. Update saved amounts manually.</p>'+btn('plan','Review plan');
+    '<p>'+(hasBalance?'Starting cash funds projects in order, followed by planned net cash from this month onward.':
+      'Starting next month, planned income covers expenses and savings first. Surplus funds projects in order.')+
+    ' Shortfalls carry forward. Start dates follow the month funding is complete. Update saved amounts manually.</p>'+btn('plan','Review plan');
 }
 const frequencies=['Disabled','Daily','Weekly','Every two weeks','Monthly','Custom'];
 const intervals=[0,1,7,14,30];
@@ -389,7 +433,7 @@ function settings() {
     '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
     card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
     '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
-    '<h3>Pocket Ledger 2.8.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+    '<h3>Pocket Ledger 2.9.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
 }
 async function storageInfo() {
   const persistent=await navigator.storage?.persisted?.().catch(()=>false);
@@ -609,6 +653,8 @@ async function act(action,id) {
     case 'removeBank':return confirmChange('Remove shortcut?',prefs.banks[id].label+' will be removed from this ledger.',()=>
       saveBanks(prefs.banks.filter((_,i)=>String(i)!==id)));
     case 'cancel':return resume?resume():dialog.close();
+    case 'forecastBalance':return editForecastBalance();
+    case 'clearForecastBalance':return saveForecastBalance(null);
     case 'historyView':
       if(historyView===id) return;
       historyView=id;

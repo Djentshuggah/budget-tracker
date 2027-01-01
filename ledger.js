@@ -159,39 +159,58 @@ function cashHistory(data,period='ytd',through=today(),includeCurrentMonth=true)
   return {start,end:months.length?end:null,months,categories:[...categories.values()],planned:totals('planned'),
     actual:totals('actual'),count:sum(months,r=>r.count)};
 }
-// Whole calendar months, including this one. Posted activity never stacks
-// on top of a plan target. The running change starts at zero.
-function planProjection(data,start=current()) {
+// Only completed months roll a saved opening balance forward. The current
+// month always uses its full plan, so today's transactions cannot count twice.
+function openingForMonth(data,balance,start) {
+  if(!balance || balance.month>start) return null;
+  let amount=balance.amount;
+  for(let m=balance.month;m<start;m=shift(m,1))
+    amount+=report(data,m,start+'-01').actual.net;
+  return amount;
+}
+function monthlyPlan(data,month) {
+  const groups=activePlans(data,month).map(p=>({...p,limit:target(p,month)}));
+  return {groups,planned:groupTotals(groups,'limit')};
+}
+function planProjection(data,start=current(),balance=null) {
+  const opening=openingForMonth(data,balance,start);
   const months=[];
   let cumulative=0, lowest=null;
   for(let i=0;i<12;i++) {
     const month=shift(start,i);
-    const groups=activePlans(data,month).map(p=>({...p,limit:target(p,month)}));
-    const planned=groupTotals(groups,'limit');
+    const {groups,planned}=monthlyPlan(data,month);
     cumulative+=planned.net;
-    const point={month,groups,planned,cumulative};
+    const point={month,groups,planned,cumulative,closing:(opening??0)+cumulative};
     months.push(point);
     if(!lowest || point.cumulative<lowest.cumulative) lowest=point;
   }
-  return {months,net:cumulative,lowest,buffer:Math.max(0,-lowest.cumulative)};
+  return {months,opening,net:cumulative,lowest,buffer:Math.max(0,-lowest.closing)};
 }
-function estimate(data) {
-  let total=0, average=0;
-  const net = [];
-  for(let i=1;i<=600;i++) {
-    const m=shift(current(),i);
-    total+=sum(activePlans(data,m),p=>(p.kind==='Income'?1:-1)*target(p,m));
-    net.push(total);
-    if(i===12) average=Math.round(total/12);
+function estimate(data,start=current(),balance=null) {
+  const opening=openingForMonth(data,balance,start);
+  const reserved=opening!==null && balance.includesSaved?sum(data.projects,p=>p.saved):0;
+  const available=(opening??0)-reserved;
+  // Without an opening balance, keep the original next-month start. With
+  // one, use the same whole current month as Forecast before moving on.
+  const cash=[];
+  let total=available, average=0, next=0;
+  for(let i=opening===null?1:0;i<=600;i++) {
+    const m=shift(start,i);
+    const change=monthlyPlan(data,m).planned.net;
+    total+=change;
+    cash.push({month:m,total});
+    if(i===1) next=change;
+    if(i>=1 && i<=12) average+=change;
   }
   let needed=0;
   const projects=data.projects.map(p=>{
     const remaining=Math.max(0,p.amount-p.saved);
+    const fromBalance=Math.min(remaining,Math.max(0,available-needed));
     needed+=remaining;
-    const i=net.findIndex(n=>n>=needed);
-    return {...p,remaining,start:!remaining?'ready':i<0?'':shift(current(),i+2)};
+    const funded=cash.find(r=>r.total>=needed);
+    return {...p,remaining,fromBalance,start:!remaining||available>=needed?'ready':funded?shift(funded.month,1):''};
   });
-  return {projects,average,next:net[0]};
+  return {projects,opening,reserved,available,average:Math.round(average/12),next};
 }
 
 function check(ok) {

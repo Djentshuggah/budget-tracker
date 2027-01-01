@@ -13,7 +13,7 @@ const api=Function('document','window','navigator','indexedDB','setInterval',scr
   return {blank,validate,current,today,shift,transactions,report,activePlans,changePlan,
     handshake,finishHandshake,verifyPair,trackEdits,outgoing,outgoingPlans,makeCodes,
     collectFrame,receiveBatch,reviewChanges,applyChanges,replacePlan,replaceLedger,
-    makeFullCodes,fullPacket,encodePacket,planProjection,
+    makeFullCodes,fullPacket,encodePacket,planProjection,checked,defaults,
     views(d,m){data=d;month=m;limit=5000;return [overview(),activity(),plan(),forecast()];}};
 `)(stub,stub,{},{open:()=>({})},()=>{});
 const now=api.current(), past=api.shift(now,-1);
@@ -22,6 +22,17 @@ const plan=(id,name,extra={})=>({id,name,kind:'Expense',amount:50000,from:now,un
 const entry=(id,date=api.today())=>({id,date,name:'Shop',category:'Food',amount:1250,kind:'Expense',pending:false,skip:false});
 const ledger=(plans=[],entries=[])=>api.validate({...api.blank(),plans,entries});
 const active=phone=>api.activePlans(phone.data,now);
+
+test('existing ledgers default to no forecast balance and only valid local balance settings can be restored',()=>{
+  const prior=api.defaults();
+  delete prior.forecastBalance;
+  assert.equal(api.checked({data:ledger(),prefs:prior}).prefs.forecastBalance,null);
+  const good={month:now,amount:-899,includesSaved:true};
+  const checkBalance=forecastBalance=>api.checked({data:ledger(),prefs:{...api.defaults(),forecastBalance}});
+  assert.deepEqual(checkBalance(good).prefs.forecastBalance,good);
+  for(const change of [{amount:1.5},{amount:'150'},{amount:1e11},{month:'2026-00'},{includesSaved:1}])
+    assert.throws(()=>checkBalance({...good,...change}));
+});
 
 async function phones(first=ledger(),second=ledger()) {
   const a=await api.handshake(), b=await api.handshake();

@@ -83,6 +83,9 @@ section,.card{background:var(--paper);border-radius:20px;border:1px solid var(--
 .net-detail{padding:10px 0;font-size:.88rem}
 .net-detail button{width:100%}
 .forecast-series{font-variant-numeric:tabular-nums}
+.forecast-balance .push{font-variant-numeric:tabular-nums}
+.forecast-month .net-detail>.row{margin:6px 0}
+.forecast-month .net-detail .push{text-align:right}
 .forecast-key{display:flex;flex-wrap:wrap;gap:6px 18px;padding:15px 14px 0;font-weight:650;font-size:.86rem}
 .forecast-key span:before{content:"";display:inline-block;width:16px;height:7px;border-radius:3px;margin-right:6px;background:var(--accent);border:2px solid var(--accent)}
 .forecast-key span+span:before{background:transparent}

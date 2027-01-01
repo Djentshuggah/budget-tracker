@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const source=readFileSync(new URL('../ledger.js',import.meta.url),'utf8');
-const {blank,validate,report,cashHistory,categoryEntries,categoryKey,planProjection}=Function(source+
-  '\nreturn {blank,validate,report,cashHistory,categoryEntries,categoryKey,planProjection};')();
+const {blank,validate,report,cashHistory,categoryEntries,categoryKey,planProjection,estimate}=Function(source+
+  '\nreturn {blank,validate,report,cashHistory,categoryEntries,categoryKey,planProjection,estimate};')();
 const plan=(name,kind,amount,more={})=>({
   id:name,name,kind,amount,from:'2026-01',until:'',repeat:'Monthly',anchor:'',interval:1,
   second:15,months:[],auto:'',...more
@@ -14,6 +14,97 @@ const entry=(date,category,kind,amount,more={})=>({
   id:'e'+(++serial),date,name:category,category,kind,amount,pending:false,skip:false,...more
 });
 const ledger=(plans,entries)=>validate({...blank(),plans,entries});
+const starting=(amount,includesSaved=false,month='2026-01')=>({month,amount,includesSaved});
+const project=(name,amount,saved=0)=>({id:name,name,amount,saved});
+
+test('starting cash offsets every month-end without inflating planned income or the annual change',()=>{
+  const d=ledger([plan('Pay','Income',200000),plan('Rent','Expense',100000),plan('Invest','Savings',80000),
+    plan('Tax','Expense',35000,{repeat:'Selected months',months:[1]})],[
+    entry('2026-01-01','Pay','Income',130000),entry('2026-01-14','Rent','Expense',150000)
+  ]);
+  const prior=planProjection(d,'2026-01');
+  const r=planProjection(d,'2026-01',starting(12345));
+  assert.equal(r.opening,12345);
+  assert.equal(r.net,205000);
+  assert.equal(r.net,prior.net);
+  assert.equal(r.lowest.month,'2026-01');
+  assert.equal(r.lowest.closing,-2655);
+  assert.equal(r.buffer,2655);
+  assert.equal(r.months.at(-1).closing,217345);
+  assert.equal(planProjection(d,'2026-01',starting(15000)).buffer,0);
+  for(let i=0;i<12;i++) {
+    const m=r.months[i];
+    assert.deepEqual(m.planned,prior.months[i].planned);
+    assert.equal(m.closing,12345+prior.months[i].cumulative);
+    assert.equal(m.closing-m.planned.net,i?r.months[i-1].closing:12345);
+  }
+});
+
+test('explicit zero, negative and cleared balances change project dates without changing the average surplus',()=>{
+  const d=ledger([plan('Pay','Income',25000),plan('Spend','Expense',15000)],[]);
+  d.projects=[project('A',10000)];
+  const none=estimate(d,'2026-01');
+  const zero=estimate(d,'2026-01',starting(0));
+  const deficit=estimate(d,'2026-01',starting(-20000));
+  assert.equal(none.projects[0].start,'2026-03');
+  assert.equal(zero.projects[0].start,'2026-02');
+  assert.equal(deficit.projects[0].start,'2026-04');
+  assert.equal(planProjection(d,'2026-01',starting(-20000)).months[0].closing,-10000);
+  for(const r of [none,zero,deficit]) {
+    assert.equal(r.next,10000);
+    assert.equal(r.average,10000);
+  }
+  assert.deepEqual(estimate(d,'2026-01',null),none);
+});
+
+test('priority allocates the opening cash once, with savings either inside the account or held separately',()=>{
+  const d=ledger([plan('Pay','Income',10000)],[]);
+  d.projects=[project('One',80000,30000),project('Two',60000,10000),project('Three',10000)];
+  const before=structuredClone(d);
+  const outside=estimate(d,'2026-01',starting(100000));
+  assert.equal(outside.available,100000);
+  assert.deepEqual(outside.projects.map(p=>p.fromBalance),[50000,50000,0]);
+  assert.deepEqual(outside.projects.map(p=>p.start),['ready','ready','2026-02']);
+  const inside=estimate(d,'2026-01',starting(100000,true));
+  assert.equal(inside.reserved,40000);
+  assert.equal(inside.available,60000);
+  assert.deepEqual(inside.projects.map(p=>p.fromBalance),[50000,10000,0]);
+  assert.deepEqual(inside.projects.map(p=>p.start),['ready','2026-05','2026-06']);
+  assert.deepEqual(planProjection(d,'2026-01',starting(100000,true)),planProjection(d,'2026-01',starting(100000)));
+  assert.deepEqual(d,before);
+  d.projects.reverse();
+  assert.deepEqual(estimate(d,'2026-01',starting(100000,true)).projects.map(p=>p.fromBalance),[10000,50000,0]);
+});
+
+test('month rollover carries only posted activity from closed months and a fresh opening resets it',()=>{
+  const d=ledger([
+    plan('Rent','Expense',20000,{from:'2025-12',anchor:'2025-12-01',auto:'2025-12-01'}),
+    plan('Pay','Income',50000,{from:'2025-12'})
+  ],[
+    entry('2025-11-30','Pay','Income',900000),
+    entry('2025-12-05','Pay','Income',32000),entry('2025-12-17','Save','Savings',3000),
+    entry('2025-12-31','Other','Expense',-500),entry('2026-01-20','Other','Expense',1000),
+    entry('2026-01-30','Other','Expense',5000,{pending:true}),
+    entry('2026-02-01','Pay','Income',100000)
+  ]);
+  const balance=starting(40000,false,'2025-12');
+  assert.equal(planProjection(d,'2026-01',balance).opening,49500);
+  const feb=planProjection(d,'2026-02',balance);
+  assert.equal(feb.opening,28500);
+  assert.equal(feb.months[0].closing,58500);
+  assert.equal(estimate(d,'2026-02',balance).available,28500);
+  assert.equal(planProjection(d,'2026-02',starting(5000,false,'2026-02')).opening,5000);
+});
+
+test('a balance works with no plan, and an initial deficit delays projects until the cash recovers',()=>{
+  const empty=blank();
+  empty.projects=[project('A',20000),project('B',50000)];
+  assert.ok(planProjection(empty,'2026-01',starting(23000)).months.every(m=>m.closing===23000));
+  assert.deepEqual(estimate(empty,'2026-01',starting(23000)).projects.map(p=>p.start),['ready','']);
+  const d=ledger([plan('Tax','Expense',20000,{repeat:'Selected months',months:[1]}),plan('Pay','Income',10000)],[]);
+  d.projects=[project('A',18000)];
+  assert.equal(estimate(d,'2026-01',starting(10000)).projects[0].start,'2026-04');
+});
 
 test('the projection uses 12 whole plan months, handles an early deficit and ignores posted and pending activity',()=>{
   const plans=[
