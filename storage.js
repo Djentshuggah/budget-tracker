@@ -94,7 +94,10 @@ async function openStore() {
     check(saved.schema===2 && Number.isSafeInteger(saved.revision) && saved.revision>=0);
     revision=saved.revision;
   }
-  function start(value,key) {
+  function start(stored,key) {
+    const {pair=null,...value}=stored;
+    if(pair) check(!!key);
+    pairing=pair?verifyPair(pair,value.data):null;
     checked(value);
     data=value.data;
     prefs=value.prefs;
@@ -122,7 +125,8 @@ async function openStore() {
   } else start(saved===undefined?{data:blank(),prefs:defaults()}:saved.value,null);
 }
 function lock() {
-  secret=data=saveAction=resume=null;
+  endTransfer();
+  pairing=secret=data=saveAction=resume=null;
   document.body.replaceChildren();
   location.reload();
 }
@@ -147,7 +151,9 @@ async function commit(next,options={}) {
     const key=options.key||secret;
     const value=checked({data:next,prefs:options.prefs||{...prefs,changes:prefs.changes+1}});
     const wrap=async v=>key?{box:await seal(v,key,'ledger-local-2')}:{value:v};
-    const record={schema:2,revision:revision+1,...await wrap(value)};
+    const pair=Object.hasOwn(options,'pair')?options.pair:trackEdits(pairing,data,next);
+    if(pair) check(!!key);
+    const record={schema:2,revision:revision+1,...await wrap(pair?{...value,pair}:value)};
     let safety;
     if(options.safety) safety=await wrap({data,prefs});
     else if(options.key && hasSafety) safety=await wrap(await getSafety());
@@ -175,6 +181,7 @@ async function commit(next,options={}) {
     data=next;
     prefs=value.prefs;
     secret=key;
+    pairing=pair;
     hasSafety ||= !!safety;
     byMonth.delete(data);
     dialog.close();
@@ -236,13 +243,14 @@ function preview(value,date) {
   const d=value.data;
   edit('Review restore','<p>'+esc(date)+' · '+d.entries.length+' stored entries · '+d.plans.length+' plan versions · '+d.projects.length+' projects</p>'+
     '<p>Merge keeps local settings and skips matching IDs. Replace restores the file’s settings. Your device lock stays unchanged. A recovery copy replaces the previous undo point.</p>'+
+    (pairing?'<p>Replacing this ledger also disconnects QR sync. Pair both phones again after replacement.</p>':'')+
     (value.prefs.banks.length?'<p>Replacement includes '+value.prefs.banks.length+' bank shortcuts. Verify every address before opening.</p>':'')+
     (!secret?'<p class="bad">Device encryption is off. Restored records will be readable on disk.</p>':'')+
     select('mode','Restore mode',['Merge','Replace all'],'Merge')+toggle('agree','I confirm replacement of all local records and settings',false),
     async (_,v)=>{
       const replace=v.mode==='Replace all';
       if(replace && !v.agree) throw Error('Confirm replacement before proceeding.');
-      await commit(replace?d:mergeData(d),{safety:true,prefs:replace?{...value.prefs,changes:value.prefs.changes+1}:undefined,message:'Restore verified and saved'});
+      await commit(replace?d:mergeData(d),{safety:true,...(replace?{pair:null}:{}),prefs:replace?{...value.prefs,changes:value.prefs.changes+1}:undefined,message:'Restore verified and saved'});
       return false;
     },'Restore');
 }

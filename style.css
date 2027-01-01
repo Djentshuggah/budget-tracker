@@ -86,3 +86,16 @@ header button{padding-inline:8px}
 .scanner{padding:12px 0 2px}
 .scanner button{display:block;width:100%;margin:8px 0;border:1px solid var(--line)}
 .scanner [role=status],.scan-review{background:var(--tint);color:var(--ink);border-radius:12px;padding:12px;margin:12px 0}
+
+.sync-actions{display:grid;gap:6px}
+.transfer{text-align:center}
+.transfer .card{text-align:left}
+.transfer h1{margin:5px 0}
+.transfer .digits{letter-spacing:.12em;font-weight:700;font-size:1.6rem}
+.transfer .primary,.transfer>button{width:100%;margin-top:7px}
+.transfer canvas,.transfer video{display:block;width:min(100%,360px);aspect-ratio:1;margin:12px auto;border-radius:12px}
+.transfer canvas{image-rendering:pixelated;background:white}
+.transfer video{object-fit:cover;background:#122}
+.transfer progress{width:min(100%,360px);margin:14px auto}
+.qr-controls{display:flex;justify-content:center}
+@media(max-width:380px){nav button{letter-spacing:-.25px}nav .primary{flex-basis:40px;margin:0 2px}}

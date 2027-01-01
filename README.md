@@ -8,6 +8,21 @@ Open the app over HTTPS. Open Plan to set category amounts, repeating payments a
 
 Use the plus button to log spending. Negative amounts record refunds. Pending and future transactions stay out of posted totals. Select a month to review or preview a plan. History compares completed months with posted transactions. Changing a plan affects the current and future months. Projects use the surplus from full future months after planned spending and savings. Estimates assume projects are funded in order. No money moves automatically.
 
+## Sync by QR
+
+Use two trusted phones. Back up both ledgers first. Make sure both use the same currency. No currency conversion occurs. Enable device encryption on each phone under Sync or Settings. Use independent local passwords and keep each one safe.
+
+1. On the first phone tap Sync → Start pairing. On the second tap Sync → Scan pairing code and aim the rear camera at the first screen.
+2. Tap Scan reply on the first phone and scan the second screen. Compare the eight digits in person. Tap Numbers match on both only when identical. Cancel if they differ.
+3. Tap Share transactions, choose the month or all months, then Show QR code. On the receiving phone tap Scan transactions. Hold the entire code in view until the review appears. Codes repeat for larger transfers. Pause and advance manually if needed. With reduced motion enabled, use Play or Next.
+4. Review entries and deletions, choose a version for conflicting edits and confirm Import transactions. Possible independent duplicates are skipped unless selected. Swap roles and scan again to send updates back. Rescanning the same versions does not duplicate them. For large histories send one month at a time.
+
+Only stored manual and receipt entries, including pending, income, savings, descriptions and category labels, transfer. Automatic schedules and their overrides, category plans, projects, device settings, passwords and bank links remain separate. Choose the new month for an entry moved between months. Deletions use the last transaction month and are tracked after pairing. Identical IDs identify shared records. Similar entries created separately can have different IDs. Check both histories and resolve any duplicates. Transfers are limited to 300 frames, 5000 rows and 2 MB before compression.
+
+No sync server or network connection is required after installation. Camera permission is needed only to scan. Pairing exchanges public keys. Web Crypto uses P-256 ECDH, HKDF with SHA-256 and AES-256-GCM with a fresh random IV per transfer. The pairing key and revision counters stay inside the encrypted local ledger. Only a complete, authenticated transfer from this pairing can be reviewed. Application updates retain the pairing. Full replacement or a device change requires pairing again. Pairing state is excluded from backups. Disconnect each phone separately to stop sharing. Disconnecting cannot remove data already imported on another phone.
+
+The bundled QR encoder and decoder are from qr 0.7.3. See QR-LICENSE.txt for the MIT license.
+
 ## Scan a receipt
 
 Open a new transaction and select Scan receipt. Use the camera or choose an image. English text recognition runs locally. Review the draft, including the total, date, store and expense category. Correct any mistakes and select Save. An unclear date leaves the form date in place. Only an explicitly labeled total is suggested. A previously used expense category can be suggested for a matching description. Recurring and duplicate entries still need review.
@@ -32,7 +47,7 @@ Select Banks while viewing a month. Save a display name and an official public H
 
 Tapping a saved shortcut opens that address through the system browser or an associated app when supported. Switch back to enter transactions manually. The current view stays in place while the ledger remains open and unlocked. A reload or automatic lock can reset the view. Bank access may require internet. Shortcuts are stored with local preferences and included in full backups and readable JSON. Typed CSV excludes them. Merge keeps local shortcuts. Replacement restores the file's preferences. Older full backups have no shortcuts.
 
-The ledger requests static assets only. Opening a shortcut explicitly visits the chosen destination without attaching ledger data or a referrer. The destination receives ordinary connection information and may use its own cookies. Hosting providers see ordinary connection metadata such as IP addresses, request times, paths and browser details. Use a dedicated HTTPS origin under trusted control. The database name includes the app path, but all scripts on the same origin can access storage. Avoid untrusted extensions, keyboards and shared browser profiles. Compromised code or a compromised device can read unlocked data. There is no sync.
+The ledger requests static assets only. Opening a shortcut explicitly visits the chosen destination without attaching ledger data or a referrer. The destination receives ordinary connection information and may use its own cookies. Hosting providers see ordinary connection metadata such as IP addresses, request times, paths and browser details. Use a dedicated HTTPS origin under trusted control. The database name includes the app path, but all scripts on the same origin can access storage. Avoid untrusted extensions, keyboards and shared browser profiles. Compromised code or a compromised device can read unlocked data. Sharing requires a manual QR exchange.
 
 ## Data & Backups
 

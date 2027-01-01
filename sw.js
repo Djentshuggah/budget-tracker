@@ -1,6 +1,6 @@
 'use strict';
-const cacheName = 'pocket-ledger:' + self.registration.scope + ':4';
-const files = ['index.html','style.css','ledger.js','app.js','storage.js','receipt.js','receipt-worker.js','app.webmanifest','icon-192.png','icon-512.png'];
+const cacheName = 'pocket-ledger:' + self.registration.scope + ':5';
+const files = ['index.html','style.css','ledger.js','app.js','storage.js','sync.js','index.js','decode.js','receipt.js','receipt-worker.js','app.webmanifest','icon-192.png','icon-512.png'];
 const ocr={
   'tesseract-core-lstm.js':'sha256-SKPujgCSTLjH8MwNCZsTGP6hIK9Ws+6Ps6cN0jEYBsI=',
   'tesseract-core-lstm.wasm':'sha256-Ig4uh1Ue3MuFUZeWoXBGn4qyqAVSFnieO4sa2hi3vCs=',

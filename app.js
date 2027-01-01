@@ -209,7 +209,7 @@ function settings() {
     '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
     card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
     '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
-    '<h3>Pocket Ledger 2.2.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+    '<h3>Pocket Ledger 2.3.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
 }
 async function storageInfo() {
   const persistent=await navigator.storage?.persisted?.().catch(()=>false);
@@ -221,8 +221,9 @@ async function storageInfo() {
     navigator.serviceWorker?.controller?'Offline app ready. No update waiting.':'Connect once and reload to finish offline setup.';
 }
 function render() {
+  endTransfer();
   document.documentElement.classList.toggle('dark',data.settings.dark);
-  main.innerHTML=(page==='overview' && (!secret || due())?row(btn('settings',!secret?'Protect your ledger':'Backup due'),secret?btn('lock','Lock now'):(due()?btn('settings','Backup due'):'')):'')+({overview,activity,history,plan,projects,settings})[page]();
+  main.innerHTML=(page==='overview' && (!secret || due())?row(btn('settings',!secret?'Protect your ledger':'Backup due'),secret?btn('lock','Lock now'):(due()?btn('settings','Backup due'):'')):'')+({overview,activity,history,plan,projects,settings,sync:syncPage})[page]();
   document.querySelectorAll('nav button').forEach(b=>{
     if(b.dataset.action===page) b.setAttribute('aria-current','page');
     else b.removeAttribute('aria-current');
@@ -379,7 +380,7 @@ dialog.addEventListener('close',()=>{
 });
 document.addEventListener('change',event=>{
   const t=event.target;
-  if(t.type==='month' && validMonth(t.value)) {month=t.value;filter='';render();}
+  if(t.type==='month' && t.id!=='shareMonth' && validMonth(t.value)) {month=t.value;filter='';render();}
   if(t.type==='file') {
     const file=t.files[0]; t.value='';
     restore(file,t.id==="backup").catch(fail);
@@ -387,19 +388,28 @@ document.addEventListener('change',event=>{
 });
 async function act(action,id) {
   if(submitting||busy||!data) return;
+  if(action==='add' && page==='sync') {page='activity';render();}
   if(action==='add') action=page==='projects'?'project':page==='plan'?'category':'entry';
   const p=activePlans(data,current()).find(x=>x.id===id);
   const e=id && shown.get(id);
   const goal=data.projects.find(x=>x.id===id);
   switch(action) {
-    case 'banks':return showBanks();
+    case 'pairStart':if(secret && !pairing) return startPair();return;
+    case 'pairScan':if(secret && !pairing) return camera('start');return;
+    case 'sendQr':if(pairing) return chooseShare();return;
+    case 'readQr':if(pairing) return camera('receive');return;
+    case 'unpair':return confirmChange('Disconnect this phone?', 'Transactions stay on both phones. Disconnect on the other phone too. Pair again to resume sharing.',async()=>{
+      await commit(data,{pair:null,prefs,message:'Disconnected on this phone'});
+      return false;
+    },'Disconnect');
+    case 'banks':if(page==='sync') render();return showBanks();
     case 'closeBanks':return bankPanel.close();
     case 'openBank':return openBank(id);
     case 'editBank':return editBank(id);
     case 'removeBank':return confirmChange('Remove shortcut?',prefs.banks[id].label+' will be removed from this ledger.',()=>
       saveBanks(prefs.banks.filter((_,i)=>String(i)!==id)));
     case 'cancel':return resume?resume():dialog.close();
-    case 'plan':case 'settings':case 'activity':case 'projects':case 'overview':case 'history':
+    case 'sync':case 'plan':case 'settings':case 'activity':case 'projects':case 'overview':case 'history':
       if(page==='overview' && action==='overview') month=current();
       page=action; range=null;limit=50;filter='';break;
     case 'earlier':case 'later': {
