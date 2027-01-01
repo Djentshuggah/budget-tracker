@@ -53,7 +53,7 @@ function* automaticPayments(p,m,through) {
       yield {id:p.id+'@'+date,date,kind:p.kind,name:p.name,category:p.name,amount:p.amount,pending:false,skip:false};
   }
 }
-function transactions(data,m) {
+function transactions(data,m,through=today()) {
   if(byMonth.get(data)?.count!==data.entries.length) {
     const months=new Map();
     for(const e of data.entries) {
@@ -65,14 +65,16 @@ function transactions(data,m) {
   }
   const rows=[...(byMonth.get(data).months.get(m)||[])];
   const seen = new Set(rows.map(e=>e.id));
-  const through=today();
   for(const p of activePlans(data,m))
     for(const e of automaticPayments(p,m,through)) if(!seen.has(e.id)) rows.push(e);
   return rows.filter(e=>!e.skip).sort((a,b)=>b.date.localeCompare(a.date));
 }
-function report(data,m) {
-  const rows = transactions(data,m);
-  const posted = rows.filter(e=>!e.pending && e.date<=today());
+function cashFlow(income,expenses,savings) {
+  return {income,expenses,savings,net:income-expenses-savings};
+}
+function report(data,m,through=today()) {
+  const rows = transactions(data,m,through);
+  const posted = rows.filter(e=>!e.pending && e.date<=through);
   const groups = activePlans(data,m).map(p=>({...p,limit:target(p,m),spent:0}));
   for(const e of posted) {
     let g=groups.find(p=>p.kind===e.kind && p.name===e.category);
@@ -84,11 +86,39 @@ function report(data,m) {
   }
   const expenses = groups.filter(g=>g.kind==='Expense');
   const fixed = g=>g.auto || g.repeat==='Selected months' || (g.anchor && g.repeat!=='Monthly');
-  const limit=sum(expenses,g=>g.limit), spent=sum(expenses,g=>g.spent);
-  const reserve=sum(expenses,g=>fixed(g)?Math.max(0,g.limit-Math.max(0,g.spent)):0);
+  const totals=field=>{
+    const total=kind=>sum(groups,g=>g.kind===kind?g[field]:0);
+    return cashFlow(total('Income'),total('Expense'),total('Savings'));
+  };
+  const planned=totals('limit'), actual=totals('spent');
+  const limit=planned.expenses, spent=actual.expenses;
+  for(const g of expenses) g.reserved=fixed(g)?Math.max(0,g.limit-Math.max(0,g.spent)):0;
+  const reserve=sum(expenses,g=>g.reserved);
+  // Posted savings and paid bills have already reduced actual net cash.
+  const savingsLeft=planned.savings?Math.max(0,planned.savings-actual.savings):0;
   const pace=Math.round(sum(expenses,g=>fixed(g)?Math.min(g.limit,Math.max(0,g.spent)):
-    g.limit*Number(today().slice(8))/days(m)));
-  return {rows,groups,expenses,limit,spent,reserve,pace,count:posted.length,left:limit-spent};
+    g.limit*Number(through.slice(8))/days(m)));
+  return {rows,groups,expenses,limit,spent,reserve,pace,count:posted.length,left:limit-spent,
+    planned,actual,savingsLeft,afterReserves:actual.net-reserve-savingsLeft};
+}
+
+// All periods use local calendar months. The open month contributes posted
+// entries through today and its full plan, even when no transactions exist.
+function cashHistory(data,period='ytd',through=today()) {
+  const currentMonth=through.slice(0,7), year=through.slice(0,4);
+  check(period==='ytd' || period==='12m' || (validMonth(period+'-01') && period<year));
+  const end=period==='ytd'||period==='12m'?currentMonth:period+'-12';
+  const start=period==='12m'?shift(end,-11):end.slice(0,4)+'-01';
+  const months=[];
+  let cumulative=0;
+  for(let m=start;m<=end;m=shift(m,1)) {
+    const {planned,actual,count}=report(data,m,through);
+    cumulative+=actual.net;
+    months.push({month:m,planned,actual,count,cumulative});
+  }
+  const totals=field=>cashFlow(sum(months,r=>r[field].income),sum(months,r=>r[field].expenses),
+    sum(months,r=>r[field].savings));
+  return {start,end,months,planned:totals('planned'),actual:totals('actual'),count:sum(months,r=>r.count)};
 }
 function estimate(data) {
   let total=0, average=0;

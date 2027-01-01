@@ -2,8 +2,10 @@
 const $ = selector => document.querySelector(selector);
 const main = $('main'), dialog = $('dialog'), form = $('form');
 const esc = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-const money = cents => (cents<0?'−':'') + (data.settings.currency?data.settings.currency+' ':'') +
-  (Math.abs(cents)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const amountText = cents => (Math.abs(cents)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const money = cents => (cents<0?'−':'') + (data.settings.currency?data.settings.currency+' ':'') + amountText(cents);
+const signed = cents => (cents>0?'+':cents<0?'−':'')+amountText(cents);
+const tone = cents => cents>0?'good':cents<0?'bad':'';
 const monthName = m => new Date(m+'-01T12:00:00').toLocaleDateString(undefined,{month:'long',year:'numeric'});
 const uid = () => crypto.randomUUID();
 const btn = (action,label,id='',style='') => '<button type="button" class="'+style+'" data-action="'+action+'" data-id="'+esc(id)+'">'+label+'</button>';
@@ -31,21 +33,47 @@ function picker() {
   return '<div class="row month"><input type="month" aria-label="Month" min="1900-01" max="2199-12" value="'+month+'">'+
     btn('earlier','‹','','push')+btn('later','›')+'</div>';
 }
+function spendingSplit(r) {
+  if(!r.reserve) return '';
+  const bills=r.expenses.filter(g=>g.reserved);
+  return '<div class="spending-split"><details><summary>'+row('Reserved for bills',money(r.reserve))+'</summary>'+
+    bills.map(g=>row(esc(g.name),money(g.reserved))).join('')+
+    '<p>These are the unpaid amounts for automatic payments, bills in selected months and other dated, non-monthly bills. Savings appear in cash flow below.</p></details>'+
+    row('For other expenses',money(r.left-r.reserve))+'</div>';
+}
+function cashTable(r,future=false) {
+  const cell=(value,net)=>'<td'+(net?' class="'+tone(value)+'"':'')+'>'+
+    (net?signed(value):(value<0?'−':'')+amountText(value))+'</td>';
+  const item=(label,key)=>'<tr><th scope="row">'+label+'</th>'+cell(r.planned[key],key==='net')+
+    (future?'':cell(r.actual[key],key==='net'))+'</tr>';
+  return '<table class="cash-table"><thead><tr><th scope="col">'+esc(data.settings.currency||'Amount')+'</th>'+
+    '<th scope="col">Plan</th>'+(future?'':'<th scope="col">Posted</th>')+'</tr></thead><tbody>'+
+    item('Income','income')+item('Expenses','expenses')+item('Savings','savings')+item('Net cash','net')+'</tbody></table>';
+}
+function monthlyCash(r,now,future) {
+  if(!r.groups.length) return '';
+  const reserves=now && (r.reserve || r.planned.savings)?
+    '<div class="cash-reserves">'+row('Bills still reserved',money(-r.reserve))+
+      row('Savings still planned',money(-r.savingsLeft))+
+      row('After bills &amp; savings','<b class="'+tone(r.afterReserves)+'">'+money(r.afterReserves)+'</b>')+
+      '<p>'+(r.actual.income===0?'Posted income is zero so far. ':'')+
+      'This sets aside the two amounts above from posted net cash. It excludes your starting balance and future income.</p></div>':'';
+  return card('<h3>Monthly cash flow</h3><p>Income − expenses − savings</p>'+cashTable(r,future)+reserves);
+}
 function overview() {
   const r=report(data,month), future=month>current(), now=month===current();
   const status=future?'Planned spending':!r.count?'No posted transactions':!r.limit?'No expense budget':
     r.left<0?'Over budget':now?(r.spent>r.pace?money(r.spent-r.pace)+' above pace':'On track · '+money(r.pace-r.spent)+' below pace'):'Within budget';
-  const hero='<div class="hero"><small>'+(future?'Expense budget':r.left<0?'Over budget':'Budget remaining')+'</small><strong>'+
+  const hero='<div class="hero"><small>'+(future?'Expense budget':r.left<0?'Over expense budget':'Expense budget left')+'</small><strong>'+
     money(Math.abs(r.left))+'</strong>'+meter(r.spent,r.limit)+row(money(r.spent)+' spent',money(r.limit)+' budget')+
-    '<b class="'+(r.left<0 || (now && r.spent>r.pace)?'bad':'')+'">'+status+'</b></div>';
+    '<b class="'+(r.left<0 || (now && r.spent>r.pace)?'bad':'')+'">'+status+'</b>'+(now?spendingSplit(r):'')+'</div>';
   const bills=r.expenses.filter(p=>p.limit && ['Yearly','Every N months','Every N years','Selected months'].includes(p.repeat));
   const categories=r.expenses.filter(p=>p.limit||p.spent).sort((a,b)=>b.spent-a.spent);
-  return picker()+hero+(r.reserve && now?card(row('Reserved for bills',money(r.reserve))+row('After bills',money(r.left-r.reserve))):'')+
+  return picker()+hero+monthlyCash(r,now,future)+
     (bills.length?card('<h3>Irregular expenses included</h3>'+bills.map(p=>row(esc(p.name)+' · '+schedule(p),money(p.limit))).join('')):'')+
     (categories.length?'<h2>Spending by category</h2>'+group(categories.map(p=>line('filter',p.name,p.name,diff(p.limit-p.spent),
-      money(p.spent)+' of '+money(p.limit),meter(p.spent,p.limit))).join('')):emptyPlan())+
-    (r.groups.length?card('<h3>Monthly totals</h3>'+kinds.map(k=>row(k,money(sum(r.groups.filter(g=>g.kind===k),g=>g.spent)))).join('')+
-      '<p>Pace spreads flexible spending over the month. Scheduled bills count as paid up to their target. Pending and future entries are excluded.</p>'):'');
+      money(p.spent)+' of '+money(p.limit),meter(p.spent,p.limit))).join('')):!r.groups.length?emptyPlan():'')+
+    (r.groups.length?'<p>Pace spreads flexible spending over the month. Scheduled bills count as paid up to their target. Posted figures exclude pending and future entries.</p>':'');
 }
 let range=null, shown=new Map(), limit=50;
 function periodEditor() {
@@ -91,18 +119,64 @@ function activity() {
       [e.date,e.category,e.kind,e.pending?'Pending':'',e.id.includes('@')?'Scheduled':''].filter(Boolean).join(' · '))).join(''))+
       (rows.length>limit?btn('more','Show more'):''):card('<p>No entries here yet.</p>'+btn('entry','Add transaction')));
 }
+let historyPeriod='ytd';
+function cashChart(period) {
+  if(!period.count) return card('<h3>Monthly net cash</h3><p>Posted transactions will appear here as you record them.</p>');
+  const peak=Math.max(1,...period.months.map(r=>Math.abs(r.actual.net)));
+  const acrossYears=period.start.slice(0,4)!==period.end.slice(0,4);
+  const bars=period.months.map(r=>{
+    const net=r.actual.net, width=net?Math.max(2,Math.abs(net)/peak*98):0;
+    const label=new Date(r.month+'-01T12:00:00').toLocaleDateString(undefined,{month:'short'});
+    const plot='<svg viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true" class="net-plot">'+
+      '<path d="M100 0V40"/>'+(net?
+        '<rect x="'+(net<0?100-width:100)+'" y="12" width="'+width+'" height="16" rx="3"/>':
+        r.count?'<rect x="98" y="16" width="4" height="8" rx="1"/>':'')+'</svg>';
+    return '<details class="net-month"><summary><span>'+esc(label)+(acrossYears?' ’'+r.month.slice(2,4):'')+'</span>'+
+      '<span class="'+tone(net)+'">'+plot+'</span><span class="'+tone(net)+'">'+(r.count?signed(net):'—')+'</span></summary>'+
+      '<div class="net-detail"><h3>'+monthName(r.month)+'</h3>'+
+      (r.count?'':'<p>No posted transactions.</p>')+cashTable(r)+
+      row('Running net cash','<b class="'+tone(r.cumulative)+'">'+money(r.cumulative)+'</b>')+
+      btn('month','Open month',r.month)+'</div></details>';
+  }).join('');
+  return card('<h3>Monthly net cash'+(data.settings.currency?' · '+esc(data.settings.currency):'')+'</h3>'+
+    '<p>Tap a month for the breakdown and running total.</p>'+
+    '<div class="net-key"><span class="bad">← Deficit</span><span>0</span><span class="good">Surplus →</span></div>'+
+    '<div class="net-bars">'+bars+'</div>'+
+    (period.months.some(r=>!r.count)?'<small>— No posted transactions</small>':''));
+}
+function cashHistoryView(date,years) {
+  const options=[['ytd','Year to date'],['12m','Last 12 months'],...[...years].map(y=>[y,y])];
+  if(!options.some(([key])=>key===historyPeriod)) historyPeriod='ytd';
+  const picker='<select id="historyPeriod" aria-label="Cash flow period">'+options.map(([key,name])=>
+    '<option value="'+key+'"'+(key===historyPeriod?' selected':'')+'>'+name+'</option>').join('')+'</select>';
+  const period=cashHistory(data,historyPeriod,date), net=period.actual.net;
+  const title=historyPeriod==='ytd'?'YTD net cash':historyPeriod==='12m'?'12-month net cash':historyPeriod+' net cash';
+  const status=!period.count?'No posted activity':net>0?'Surplus':net<0?'Deficit':'Break-even';
+  const openMonth=period.end===date.slice(0,7);
+  const end=openMonth?date:period.end+'-31';
+  const format=d=>new Date(d+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+  const dateRange=period.start+'-01'===end?format(end):format(period.start+'-01')+' – '+format(end);
+  return row('<h1>History</h1>',picker)+
+    '<div class="hero cash-hero'+(net<0?' deficit':'')+'"><small>'+title+'</small>'+
+    '<strong>'+(net>0?'+':'')+money(net)+'</strong><div>'+status+'</div><small>'+dateRange+'</small></div>'+
+    cashChart(period)+card('<h3>Income − expenses − savings</h3>'+cashTable(period)+
+      '<p>Posted totals exclude pending and future entries.'+(openMonth?' The plan includes all of '+monthName(period.end)+'.':'')+'</p>');
+}
 function history() {
-  const first=[...data.entries.filter(e=>!e.skip).map(e=>e.date.slice(0,7)),...data.plans.filter(p=>p.auto).map(p=>p.auto.slice(0,7))].sort()[0];
-  const rows=[];
+  const date=today(), rows=[], years=new Set();
+  let first=date;
+  for(const e of data.entries) if(!e.skip && !e.pending && e.date<first) first=e.date;
+  for(const p of data.plans) if(p.auto && p.auto<first) first=p.auto;
   let count=0, within=0, net=0;
-  for(let m=shift(current(),-1);first && m>=first;m=shift(m,-1)) {
-    const r=report(data,m);
+  for(let m=shift(date.slice(0,7),-1);m>=first.slice(0,7);m=shift(m,-1)) {
+    const r=report(data,m,date);
     if(!r.count) continue;
+    if(m.slice(0,4)<date.slice(0,4)) years.add(m.slice(0,4));
     if(r.limit) {count++;within+=Number(r.left>=0);net+=r.left;}
     rows.push(line('month',m,monthName(m),r.limit?diff(r.left).replace(' left',' under'):'No budget',
       money(r.spent)+' spent of '+money(r.limit),meter(r.spent,r.limit)));
   }
-  return '<h1>History</h1>'+(count?card('<h3>'+within+' of '+count+' months within budget</h3><strong>'+diff(net).replace(' left',' under')+'</strong>'):'')+
+  return cashHistoryView(date,years)+'<h2>Completed months · All years</h2>'+(count?card('<h3>'+within+' of '+count+' months within expense budget</h3><strong>'+diff(net).replace(' left',' under')+'</strong>'):'')+
     (rows.length?group(rows.join('')):card('Completed months with posted entries will appear here.'));
 }
 function schedule(p) {
@@ -209,7 +283,7 @@ function settings() {
     '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
     card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
     '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
-    '<h3>Pocket Ledger 2.5.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+    '<h3>Pocket Ledger 2.6.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
 }
 async function storageInfo() {
   const persistent=await navigator.storage?.persisted?.().catch(()=>false);
@@ -382,6 +456,7 @@ dialog.addEventListener('close',()=>{
 });
 document.addEventListener('change',event=>{
   const t=event.target;
+  if(t.id==='historyPeriod') {historyPeriod=t.value;render();$('#historyPeriod').focus();return;}
   if(t.type==='month' && t.id!=='shareMonth' && validMonth(t.value)) {month=t.value;filter='';render();}
   if(t.type==='file') {
     const file=t.files[0]; t.value='';

@@ -6,7 +6,19 @@ A local-first expense tracker and project planner. It runs in a modern browser w
 
 Open the app over HTTPS. Open Plan to set category amounts, repeating payments and optional automatic logging. An anchored bill counts in the months when it falls due. Without a reference date, irregular bills use a monthly average. Automatic entries are calculated locally and assume a payment happened. Check Activity before adding a payment manually. An edited or removed automatic occurrence overrides just that one entry.
 
-Use the plus button to log spending. Negative amounts record refunds. Pending and future transactions stay out of posted totals. Select a month to review or preview a plan. History compares completed months with posted transactions. Changing a plan affects the current and future months. Projects use the surplus from full future months after planned spending and savings. Estimates assume projects are funded in order. No money moves automatically.
+Use the plus button to log spending. Negative amounts record refunds. Pending and future transactions stay out of posted totals. Select a month to review or preview a plan. Changing a plan affects the current and future months. Projects use the surplus from full future months after planned spending and savings. Estimates assume projects are funded in order. No money moves automatically.
+
+## Expense budget and cash flow
+
+**Expense budget left** is the month's expense plan minus expenses posted so far. Tap **Reserved for bills** to see the unpaid amounts for automatic payments, bills in selected months and non-monthly bills with a reference date. **For other expenses** shows how much expense budget remains after those reserves. It can include money budgeted for groceries, transport and other flexible spending.
+
+**Monthly cash flow** compares the full plan with posted amounts. Each column calculates **net cash = income − expenses − savings**. Refunds reduce expenses. **After bills & savings** starts with posted net cash and subtracts the bill reserves and the amount still needed to meet the month's total savings target. It counts each posted payment and savings contribution once. This figure excludes the opening bank balance, income still to come and other spending you have yet to record. It can be negative before payday.
+
+## History
+
+**Year to date** adds up posted net cash from January 1 through today, including the current month. The headline shows a surplus, deficit or break-even result. **Last 12 months** includes the current month to date and the 11 preceding calendar months. Choose a previous year to see its January–December totals.
+
+Monthly bars extend right for a surplus and left for a deficit. A dash means no entries have posted. Tap a month for its income, expenses, savings and cumulative net cash from the beginning of the selected period. Use **Open month** to inspect its categories. The plan comparison includes full monthly targets, even in the current partial month. The separate completed-month list compares expenses with expense budgets across all years.
 
 ## Sync by QR
 
@@ -87,6 +99,6 @@ Before updates, test a restore and make a fresh backup. Deploy all assets togeth
 
 Large ledgers require free space and memory for a complete snapshot, encryption and recovery copy. The validator allows up to 500000 records per table. Check capacity periodically, verify restores and retain compatible versions. No browser or free hosting service guarantees permanent availability.
 
-## Testing QR sync
+## Testing cash flow and QR sync
 
-Run `node --test tests/sync.test.mjs` with Node.js 22.12 or later. These tests use synthetic ledgers and the bundled QR encoder and decoder. No package installation or connection to an existing ledger is needed.
+Run `node --test tests/cash-flow.test.mjs tests/sync.test.mjs` with Node.js 22.12 or later. These tests use synthetic ledgers and the bundled QR encoder and decoder. No package installation or connection to an existing ledger is needed.

@@ -34,12 +34,48 @@ nav .primary{flex:0 0 48px;font-size:28px;padding:0;height:48px;margin:0 4px;bor
 .month button{font-size:1.45rem;width:44px}
 section,.card{background:var(--paper);border-radius:20px;border:1px solid var(--line);overflow:hidden;margin:10px 0}
 .card{padding:18px}
-.hero{background:radial-gradient(circle at 88% 20%,#ffe0a0 0 13px,#457d69 14px 19px,transparent 20px),linear-gradient(135deg,#103f41 55%,#19665e);color:#fff;border-radius:24px;padding:21px;margin-bottom:16px}
+.hero{background:radial-gradient(circle at 88% 32px,#ffe0a0 0 13px,#457d69 14px 19px,transparent 20px),linear-gradient(135deg,#103f41 55%,#19665e);color:#fff;border-radius:24px;padding:21px;margin-bottom:16px}
 .hero strong{font-size:clamp(1.85rem,8vw,2.8rem);letter-spacing:-1px;display:block;margin:4px 0 18px;font-variant-numeric:tabular-nums}
 .hero small{color:#c7eae1;font-size:.92rem;margin:0;width:75%}
 .hero .row{font-size:.84rem;color:#e8fff9}
 .hero b{display:block;border-top:1px solid #ffffff40;padding-top:14px;margin-top:18px;color:#90efcf;font-size:.94rem}
 .hero .bad{color:#ffbec4}
+.spending-split{border-top:1px solid #ffffff40;margin-top:14px;padding-top:4px;font-variant-numeric:tabular-nums}
+.spending-split summary{cursor:pointer;list-style:none;padding:11px 0}
+.spending-split summary::-webkit-details-marker,.net-month summary::-webkit-details-marker{display:none}
+.spending-split summary .row>span:first-child:after{content:" ⌄";color:#b0f5e2}
+.spending-split details[open] summary .row>span:first-child:after{content:" ⌃"}
+.spending-split details>.row,.spending-split p{color:#d5eee9;font-size:.81rem;margin:0 0 7px}
+.spending-split p{margin:10px 0 14px}
+.spending-split>.row{font-weight:650}
+.cash-table{width:100%;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums;font-size:.92rem}
+.cash-table th,.cash-table td{padding:5px 0 5px 5px;text-align:right;vertical-align:top}
+.cash-table th:first-child{text-align:left;padding-left:0;width:30%}
+.cash-table th{font-weight:500}
+.cash-table thead th{color:var(--muted);font-size:.8rem;padding-bottom:7px;border-bottom:1px solid var(--line)}
+.cash-table tr:last-child>*{font-weight:700}
+.cash-table tbody tr:last-child>*{border-top:1px solid var(--line);padding-top:9px}
+.cash-reserves{font-size:.89rem;font-variant-numeric:tabular-nums;border-top:1px solid var(--line);margin-top:5px;padding-top:4px}
+.cash-reserves .row:nth-child(3){font-weight:700}
+.cash-reserves p{margin:10px 0 0;font-size:.82rem}
+.cash-hero.deficit{background:radial-gradient(circle at 88% 32px,#ffcb95 0 13px,#9b606c 14px 19px,transparent 20px),linear-gradient(135deg,#452736,#703749)}
+.cash-hero.deficit small{color:#ffdfdf}
+.cash-hero strong{margin-bottom:8px}
+.cash-hero div{font-weight:700}
+.cash-hero small:last-child{width:100%;margin-bottom:0}
+#historyPeriod{font-size:1rem}
+.net-key,.net-month summary{display:grid;grid-template-columns:4.3em minmax(0,1fr) 7em;column-gap:8px;align-items:center;font-size:.875rem}
+.net-key{color:var(--muted);font-weight:600;padding:6px 0}
+.net-key span:nth-child(2){text-align:center}
+.net-key span:last-child,.net-month summary span:last-child{text-align:right}
+.net-month{border-top:1px solid var(--line)}
+.net-month summary{cursor:pointer;list-style:none;min-height:46px;font-variant-numeric:tabular-nums;font-weight:600}
+.net-month summary:hover,.net-month[open] summary{background:var(--tint)}
+.net-plot{height:46px;width:100%;stroke:none;fill:currentColor}
+.net-plot path{stroke:var(--muted);stroke-width:1;vector-effect:non-scaling-stroke;opacity:.65}
+.net-detail{padding:10px 0;font-size:.88rem}
+.net-detail button{width:100%}
+@media(max-width:365px){.cash-table{font-size:.85rem}.net-key,.net-month summary{font-size:.82rem;column-gap:5px}.cash-reserves{font-size:.85rem}}
 progress{display:block;appearance:none;background:var(--line);border:0;width:100%;height:6px;border-radius:10px;overflow:hidden;margin:9px 0;--fill:var(--accent)}
 progress::-webkit-progress-bar{background:transparent}
 progress::-webkit-progress-value{background:var(--fill);border-radius:10px}
