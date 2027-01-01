@@ -1,5 +1,5 @@
 'use strict';
-const cacheName = 'pocket-ledger:' + self.registration.scope + ':7';
+const cacheName = 'pocket-ledger:' + self.registration.scope + ':8';
 const files = ['index.html','style.css','ledger.js','app.js','storage.js','plan-sync.js','sync.js','index.js','decode.js','receipt.js','receipt-worker.js','app.webmanifest','icon-192.png','icon-512.png'];
 const ocr={
   'tesseract-core-lstm.js':'sha256-SKPujgCSTLjH8MwNCZsTGP6hIK9Ws+6Ps6cN0jEYBsI=',

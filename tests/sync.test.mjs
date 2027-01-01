@@ -12,7 +12,7 @@ const stub={addEventListener(){},querySelector(){return stub;}};
 const api=Function('document','window','navigator','indexedDB','setInterval',scripts+`
   return {blank,validate,current,today,shift,transactions,report,activePlans,changePlan,
     handshake,finishHandshake,verifyPair,trackEdits,outgoing,outgoingPlans,makeCodes,
-    collectFrame,receiveBatch,reviewChanges,applyChanges};
+    collectFrame,receiveBatch,reviewChanges,applyChanges,replacePlan};
 `)(stub,stub,{},{open:()=>({})},()=>{});
 const now=api.current(), past=api.shift(now,-1);
 const plan=(id,name,extra={})=>({id,name,kind:'Expense',amount:50000,from:now,until:'',
@@ -47,13 +47,21 @@ function replace(phone,id,replacement) {
 function send(phone,scope='both',period=now) {
   const rows=scope==='plan'?[]:api.outgoing(phone.data,phone.pair,period);
   const plans=scope==='entries'?[]:api.outgoingPlans(phone.data,phone.pair);
-  return api.makeCodes(rows,phone.pair,period,plans);
+  return api.makeCodes(rows,phone.pair,period,plans,scope==='plan');
 }
-async function scan(phone,frames) {
+async function decodeTransfer(phone,frames) {
   const batch={};
   for(const frame of [...frames,frames[0]].reverse()) assert.ok(api.collectFrame(batch,frame));
-  const changes=await api.receiveBatch(batch,phone.pair);
-  return api.reviewChanges(phone.data,phone.pair,changes);
+  return api.receiveBatch(batch,phone.pair);
+}
+async function scan(phone,frames) {
+  return api.reviewChanges(phone.data,phone.pair,await decodeTransfer(phone,frames));
+}
+async function replaceFrom(phone,frames) {
+  const changes=await decodeTransfer(phone,frames);
+  const {next,pair}=api.replacePlan(phone.data,phone.pair,changes);
+  phone.data=next;
+  phone.pair=api.verifyPair(JSON.parse(JSON.stringify(pair)),next);
 }
 function apply(phone,items,conflict) {
   const picks=new Map(items.filter(i=>i.kind==='conflict').map(i=>[i.id,conflict]));
@@ -189,6 +197,108 @@ test('first sync can take all conflicting plans while keeping local-only categor
   await sync(b,a);
   assert.deepEqual(a.data.plans.map(p=>p.id).sort(),['a1','a2','a3','b4']);
   assert.deepEqual(await sync(a,b),[]);
+});
+
+test('full replacement takes all months and ignores additions, edits and deletions of transactions in a combined QR',async()=>{
+  const old=plan('history','Fuel',{from:past,until:now});
+  const [a,b]=await phones(ledger([old,plan('new','Rent'),plan('job','Salary',{kind:'Income'})],
+    [entry('edit'),{...entry('removed'),name:'Shared'}]),
+    ledger([plan('mine','Rent',{amount:30000}),plan('extra','Transport'),plan('past','Old',{from:past,until:now})],
+      [{...entry('pending'),pending:true,name:'Pending'},entry('old',past+'-04')]));
+  apply(b,await scan(b,await send(a,'entries')));
+  save(a,d=>{
+    d.entries=d.entries.filter(e=>e.id!=='removed');
+    d.entries[0].amount=2300;
+    d.entries.push({...entry('other'),name:'New'});
+  });
+  b.data.settings.currency='CAD';
+  b.data.projects.push({id:'local',name:'Home',amount:500,saved:10});
+  const before=structuredClone(b);
+  const frames=await send(a);
+  await replaceFrom(b,frames);
+  assert.deepEqual(b.data,{...before.data,plans:a.data.plans});
+  assert.deepEqual(b.pair.versions,before.pair.versions);
+  assert.equal(b.pair.material,before.pair.material);
+  const remaining=await scan(b,frames);
+  assert.deepEqual(remaining.map(i=>i.kind).sort(),['add','delete','edit']);
+  assert.ok(remaining.every(i=>i.type!=='plan'));
+  const reply=await scan(a,await send(b,'plan'));
+  assert.ok(reply.every(i=>i.kind==='same'));
+  apply(a,reply);
+  assert.deepEqual(await scan(b,await send(a,'plan')),[]);
+});
+
+test('replacement works with no merge items and overrides newer local plans without resurrecting deleted categories',async()=>{
+  const [a,b]=await phones(ledger([plan('x','Rent')]));
+  await sync(a,b);
+  replace(b,'x',plan('changed','Renamed'));
+  save(b,d=>d.plans.push(plan('private','Personal')));
+  const stale=await send(b,'plan'), desired=await send(a,'plan');
+  assert.deepEqual(await scan(b,desired),[]);
+  await replaceFrom(b,desired);
+  assert.deepEqual(b.data.plans,a.data.plans);
+  const clocks=structuredClone(b.pair.planVersions);
+  await replaceFrom(b,desired);
+  assert.deepEqual(b.pair.planVersions,clocks);
+  await sync(b,a);
+  assert.deepEqual(await scan(a,stale),[]);
+  replace(a,'x',plan('v2','Rent',{amount:85000}));
+  assert.deepEqual(await sync(a,b),['edit']);
+  assert.deepEqual(b.data.plans,a.data.plans);
+});
+
+test('only an explicit empty plan can clear a plan, never a transaction-only transfer',async()=>{
+  const [a,b]=await phones(ledger([],[entry('other')]),ledger([plan('local','Food')],[entry('mine')]));
+  const before=structuredClone(b);
+  await assert.rejects(replaceFrom(b,await send(a,'entries')));
+  assert.deepEqual(b,before);
+  const empty=await send(a,'plan');
+  assert.deepEqual(await scan(b,empty),[]);
+  await replaceFrom(b,empty);
+  assert.deepEqual(b.data,ledger([],[entry('mine')]));
+  assert.deepEqual(b.pair.versions,before.pair.versions);
+  await sync(b,a);
+  assert.deepEqual(a.data.plans,[]);
+});
+
+test('replacement preserves generated, edited and skipped payments and prevents historical backfill on either phone',async()=>{
+  const day=past+'-01', auto={anchor:day,auto:day,from:past};
+  const local=ledger([plan('old','Phone',auto),plan('same','Rent',{...auto,amount:85000})]);
+  const remote=ledger([plan('new','Electricity',auto),plan('same','Rent',{...auto,amount:94000})]);
+  const payment=(d,id,m)=>api.transactions(d,m).find(e=>e.id===id+'@'+m+'-01');
+  local.entries.push({...payment(local,'old',past),skip:true},{...payment(local,'same',past),amount:88000});
+  remote.entries.push({...payment(remote,'new',now),amount:5600},{...payment(remote,'same',past),skip:true});
+  const [a,b]=await phones(remote,local);
+  const history=d=>[past,now].map(m=>api.transactions(d,m).sort((l,r)=>l.id.localeCompare(r.id)));
+  const mine=history(local), theirs=history(remote), stored=structuredClone(local.entries);
+  await replaceFrom(b,await send(a,'plan'));
+  assert.deepEqual(b.data.plans,a.data.plans);
+  assert.deepEqual(history(b.data),mine);
+  assert.deepEqual(b.data.entries.slice(0,stored.length),stored);
+  assert.deepEqual(b.pair.versions,[]);
+  assert.equal(api.report(b.data,now).limit,144000);
+  assert.ok(api.outgoingPlans(b.data,b.pair).every(row=>row[4].length===0));
+  await sync(b,a);
+  assert.deepEqual(history(a.data),theirs);
+  replace(b,'new',plan('future','Electricity',{...auto,amount:67000,from:now}));
+  await sync(b,a);
+  assert.deepEqual(history(a.data),theirs);
+  assert.deepEqual(history(b.data),mine);
+  assert.deepEqual(await sync(a,b),[]);
+});
+
+test('a later plan edit from the sender cannot backfill earlier automatic payments on the replacement phone',async()=>{
+  const day=now+'-01', auto={anchor:day,auto:day};
+  const [a,b]=await phones(ledger([plan('bill','Rent',auto)]),ledger([],[entry('manual')]));
+  await replaceFrom(b,await send(a,'plan'));
+  const before=api.transactions(b.data,now);
+  assert.deepEqual(before,[entry('manual')]);
+  replace(a,'bill',plan('updated','Rent',{...auto,amount:62800}));
+  assert.deepEqual(await sync(a,b),['edit']);
+  assert.deepEqual(api.transactions(b.data,now),before);
+  assert.equal(api.report(b.data,now).limit,62800);
+  assert.equal(api.transactions(a.data,now)[0].amount,50000);
+  assert.deepEqual(await scan(a,await send(b,'plan')),[]);
 });
 
 test('stored automatic payments, skips and frozen payments survive edits without extra occurrences',async()=>{

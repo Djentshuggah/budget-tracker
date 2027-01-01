@@ -93,7 +93,8 @@ header button{padding-inline:8px}
 .transfer h4{margin:12px 0 0;font-size:.9rem}
 .transfer .card p strong{font-size:1rem;color:var(--ink)}
 .transfer summary{cursor:pointer;color:var(--accent);font-size:.88rem;padding:6px 0}
-#takeAllPlans{width:100%}
+#takeAllPlans,#replacePlanOnly{width:100%}
+#fields summary{cursor:pointer;color:var(--accent);padding:10px 0}
 #planSelection:empty{display:none}
 #planConflicts>summary{padding:12px 0;font-weight:600}
 .transfer h1{margin:5px 0}

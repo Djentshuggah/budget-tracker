@@ -45,6 +45,14 @@ function target(p,m) {
   return p.amount*dates(p,m).length;
 }
 const byMonth=new WeakMap();
+function* automaticPayments(p,m,through) {
+  if(!p.auto) return;
+  for(const day of dates(p,m)) {
+    const date=m+'-'+pad(day);
+    if(date<=through && date>=p.auto)
+      yield {id:p.id+'@'+date,date,kind:p.kind,name:p.name,category:p.name,amount:p.amount,pending:false,skip:false};
+  }
+}
 function transactions(data,m) {
   if(byMonth.get(data)?.count!==data.entries.length) {
     const months=new Map();
@@ -57,14 +65,9 @@ function transactions(data,m) {
   }
   const rows=[...(byMonth.get(data).months.get(m)||[])];
   const seen = new Set(rows.map(e=>e.id));
-  for(const p of activePlans(data,m)) {
-    if(!p.auto) continue;
-    for(const day of dates(p,m)) {
-      const date = m+'-'+pad(day), id = p.id+'@'+date;
-      if(date<=today() && date>=p.auto && !seen.has(id))
-        rows.push({id,date,kind:p.kind,name:p.name,category:p.name,amount:p.amount,pending:false,skip:false});
-    }
-  }
+  const through=today();
+  for(const p of activePlans(data,m))
+    for(const e of automaticPayments(p,m,through)) if(!seen.has(e.id)) rows.push(e);
   return rows.filter(e=>!e.skip).sort((a,b)=>b.date.localeCompare(a.date));
 }
 function report(data,m) {

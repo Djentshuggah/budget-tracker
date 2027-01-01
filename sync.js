@@ -70,8 +70,8 @@ function outgoing(d,pair,period) {
   }
   return rows;
 }
-function checkSize(rows,plans) {
-  check(Array.isArray(rows) && Array.isArray(plans) && rows.length+plans.length>0);
+function checkSize(rows,plans,hasPlan) {
+  check(Array.isArray(rows) && Array.isArray(plans) && (rows.length || hasPlan));
   let size=rows.length;
   for(const row of plans) {
     check(Array.isArray(row) && Array.isArray(row[3]) && Array.isArray(row[4]));
@@ -79,12 +79,13 @@ function checkSize(rows,plans) {
   }
   check(size<=5000);
 }
-async function makeCodes(rows,pair,period,plans=[]) {
-  checkSize(rows,plans);
+async function makeCodes(rows,pair,period,plans=[],includeEmptyPlan=false) {
+  const hasPlan=plans.length>0 || includeEmptyPlan;
+  checkSize(rows,plans,hasPlan);
   // Keep transaction-only transfers readable by 2.3. An older receiver
   // rejects a combined packet instead of silently dropping its plan.
   const packet=[pair.side,period,rows];
-  if(plans.length) packet.push(plans);
+  if(hasPlan) packet.push(plans);
   const bytes=encoder.encode(JSON.stringify(packet));
   if(bytes.length>2000000) throw Error('Too many changes. Choose one month.');
   let payload=bytes;
@@ -116,7 +117,8 @@ async function receiveBatch(batch,pair) {
   check(Array.isArray(packet) && [3,4].includes(packet.length));
   const [side,period,rows,plans=[]]=packet;
   check(side===1-pair.side && (period==='' || validMonth(period)));
-  checkSize(rows,plans);
+  const hasPlan=packet.length===4;
+  checkSize(rows,plans,hasPlan);
   const ids=new Set(), d=blank();
   const changes=rows.map(row=>{
     check(Array.isArray(row) && [4,9].includes(row.length));
@@ -130,7 +132,7 @@ async function receiveBatch(batch,pair) {
   });
   const groups=readPlans(plans,d);
   validate(d);
-  return {entries:changes,plans:groups};
+  return {entries:changes,plans:groups,hasPlan};
 }
 
 // Each phone increments only its own counter. Neither clock time nor scan order decides conflicts.
@@ -185,7 +187,7 @@ function syncPage() {
     '<p>'+(pairing.last?'Last import · '+esc(new Date(pairing.last).toLocaleString()):'Ready for your first transfer')+'</p>'+
     '<div class="sync-actions">'+btn('sendQr','Share updates','','primary')+btn('readQr','Scan updates')+'</div>')+
     card('<h3>Two-way updates</h3><p>Show a code on one phone and scan it on the other. Review changes, then swap roles to send changes back. Repeated scans skip records already received.</p>'+
-    '<p>Use version 2.4 or later and the same currency on both phones for plan sharing. Projects, settings and bank shortcuts stay private.</p>')+
+    '<p>Use version 2.5 or later on both phones for plan replacement. Match currencies first. Projects, settings and bank shortcuts stay private.</p>')+
     btn('unpair','Disconnect phones','','bad');
 }
 const backSync=()=>btn('sync','Back to Sync');
@@ -233,7 +235,7 @@ async function comparePair(local,remote,side) {
   };
 }
 function chooseShare() {
-  let shareMonth=month, rows=[], plans=[];
+  let shareMonth=month, rows=[], plans=[], emptyPlan=false;
   syncView('Share updates',card('<label>Share<select id="contents"><option value="both">Transactions and plan</option><option value="plan">Plan only</option><option value="entries">Transactions only</option></select></label>'+
     '<div id="transactionOptions"><label>Transaction period<select id="scope"><option>One month</option><option>All months</option></select></label>'+
     '<input type="month" id="shareMonth" aria-label="Month to share" min="1900-01" max="2199-12" value="'+month+'">'+
@@ -250,6 +252,7 @@ function chooseShare() {
     const valid=all || validMonth(shareMonth);
     rows=includeEntries && valid?outgoing(data,pairing,shareMonth):[];
     plans=includePlan?outgoingPlans(data,pairing):[];
+    emptyPlan=contents==='plan' && !plans.length;
     const summary=[];
     if(includeEntries) {
       const removed=rows.filter(r=>r.length===4).length, stored=rows.length-removed;
@@ -260,24 +263,26 @@ function chooseShare() {
       summary.push(count+(count===1?' current category':' current categories'));
       if(plans.length && !count) summary.push('Includes plan history or removals');
     }
-    $('#summary').textContent=!valid?'Choose a transaction month.':!rows.length && !plans.length?
+    $('#summary').textContent=emptyPlan?'Your plan is empty. The other phone can choose to clear its plan.':
+      !valid?'Choose a transaction month.':!rows.length && !plans.length?
       'Nothing to share for this selection.':summary.join(' · ');
-    $('#showCodes').disabled=!valid || !(rows.length || plans.length);
+    $('#showCodes').disabled=!valid || !(rows.length || plans.length || emptyPlan);
   }
   $('#contents').onchange=$('#scope').onchange=$('#shareMonth').onchange=update;
-  $('#showCodes').onclick=()=>shareCodes(shareMonth,rows,plans);
+  $('#showCodes').onclick=()=>shareCodes(shareMonth,rows,plans,emptyPlan);
   update();
 }
-async function shareCodes(period,rows,plans) {
+async function shareCodes(period,rows,plans,emptyPlan) {
   const token=syncView('Share updates','<p>Encrypting…</p>');
   try {
-    const [frames,qr]=await Promise.all([makeCodes(rows,pairing,period,plans),import('./index.js')]);
+    const [frames,qr]=await Promise.all([makeCodes(rows,pairing,period,plans,emptyPlan),import('./index.js')]);
     if(token!==session) return;
     const multi=frames.length>1;
     syncView('Share updates','<p>On the other phone tap Scan updates. '+(multi?'Hold steady until all frames arrive.':'')+'</p>'+
       canvasQR+'<div id="frame" aria-live="off"></div>'+
       (multi?'<div class="qr-controls"><button id="prev">Previous</button><button id="pause">Pause</button><button id="next">Next</button></div>':'')+
-      '<p>Encrypted'+(rows.length?' · '+(period?monthName(period):'All months'):'')+(plans.length?' · Full plan':'')+'</p>');
+      '<p>Encrypted'+(rows.length?' · '+(period?monthName(period):'All months'):'')+
+      (emptyPlan?' · Empty plan':plans.length?' · Full plan':'')+'</p>');
     let i=0, interval;
     function draw(step=0) {
       i=(i+step+frames.length)%frames.length;
@@ -384,6 +389,31 @@ function describePlans(groups) {
     (saved.length?'<details><summary>Saved automatic payments ('+saved.length+')</summary>'+
       saved.map(e=>'<p>'+(e.skip?'Skipped · ':'')+describe(e)+'</p>').join('')+'</details>':'');
 }
+function confirmPlanReplacement(changes) {
+  if(busy || !changes.hasPlan) return;
+  const plans=changes.plans.flatMap(g=>g.plans), m=current();
+  const before=activePlans(data,m), after=activePlans({plans},m);
+  const names=new Set(after.map(categoryKey));
+  const removed=before.filter(p=>!names.has(categoryKey(p)));
+  const list=removed.map(p=>'<li>'+esc(p.name)+' · '+esc(p.kind)+'</li>').join('');
+  const version=revision;
+  edit('Replace my plan?',
+    '<p>Copy the other phone’s full plan for all months, including its history and schedules. This overwrites newer changes on this phone too.</p>'+
+    row('Current categories',before.length+' → '+after.length)+
+    (!plans.length?'<p class="bad">The other plan is empty. This will clear every plan version on this phone.</p>':'')+
+    (removed.length?'<h3>Categories leaving this month’s plan</h3><ul>'+list+'</ul>':'')+
+    (plans.length?'<details><summary>View incoming plan</summary>'+describePlans([{plans,scheduled:[]}])+'</details>':'')+
+    '<p>All your transactions and category labels stay as they are. No transactions will be imported. New automatic payments start after today.</p>'+
+    '<p>A recovery copy will replace the previous undo point.</p>'+
+    toggle('agree','Replace my entire plan, including categories only on this phone',false),
+    async (_,v)=>{
+      if(!v.agree) throw Error('Confirm plan replacement before continuing.');
+      if(version!==revision || !pairing) throw Error('Ledger changed. Scan again.');
+      const {next,pair}=replacePlan(data,pairing,changes);
+      await commit(next,{pair,safety:true,message:'Plan replaced. Transactions unchanged.'});
+      return false;
+    },'Replace plan');
+}
 function showReview(changes) {
   const items=reviewChanges(data,pairing,changes);
   const count=k=>items.filter(i=>i.kind===k).length;
@@ -417,10 +447,15 @@ function showReview(changes) {
     transactionConflicts && transactionConflicts+' transaction conflict'+(transactionConflicts===1?'':'s'),
     duplicates && duplicates+' possible duplicate'+(duplicates===1?'':'s')
   ].filter(Boolean).join(' · ');
-  syncView('Review changes','<p>'+summary+'</p>'+
+  const replacement=changes.hasPlan?card('<h3>Replace my plan only</h3>'+
+    '<p>Remove categories unique to this phone and copy the full plan. Keep all transactions on this phone unchanged.</p>'+
+    '<button type="button" id="replacePlanOnly">Review plan replacement</button>'):'';
+  syncView('Review changes',replacement+(changes.hasPlan && items.length?'<h2>Merge updates</h2>':'')+'<p>'+summary+'</p>'+
     (pending?'<p>'+pending+'</p>':'')+
     (count('same')?'<p>Matching records will be marked as synced.</p>':'')+
-    bulk+preview+(items.length?'<p>Import saves a local recovery copy first. This replaces the previous undo point.</p><button id="applyQr" class="primary">Import updates</button>':'<h2>Already up to date</h2>'));
+    bulk+preview+(items.length?'<p>Import saves a local recovery copy first. This replaces the previous undo point.</p><button id="applyQr" class="primary">Import updates</button>':
+      changes.hasPlan?'<h2>No updates to merge</h2>':'<h2>Already up to date</h2>'));
+  if(changes.hasPlan) $('#replacePlanOnly').onclick=()=>confirmPlanReplacement(changes);
   if(!items.length) return;
   if(planConflicts.length) {
     const panel=$('#planConflicts'), picks=[...panel.querySelectorAll('select[data-pick]')];

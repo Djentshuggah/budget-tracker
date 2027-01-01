@@ -209,7 +209,7 @@ function settings() {
     '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
     card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
     '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
-    '<h3>Pocket Ledger 2.4.1</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+    '<h3>Pocket Ledger 2.5.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
 }
 async function storageInfo() {
   const persistent=await navigator.storage?.persisted?.().catch(()=>false);
@@ -248,7 +248,7 @@ function edit(title,html,save,label='Save') {
   $('[role=alert]').textContent='';
   const submit=$('button[type=submit]');
   submit.textContent=label;
-  submit.classList.toggle('bad',['Remove','Replace all'].includes(label));
+  submit.classList.toggle('bad',['Remove','Replace all','Replace plan'].includes(label));
   if(!dialog.open) dialog.showModal();
   dialog.scrollTop=0;
 }

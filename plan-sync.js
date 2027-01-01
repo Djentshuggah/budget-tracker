@@ -6,16 +6,25 @@
 const planId=id=>typeof id==='string' && /^[\w@-]{1,120}$/.test(id);
 const scheduleId=e=>e.id.endsWith('@'+e.date)?e.id.slice(0,-11):'';
 const planMembers=g=>new Set([...g.plans.map(p=>p.id),...g.scheduled.map(scheduleId)]);
-const planVersion=g=>[g.key,[g.x,g.y,[...planMembers(g)]]];
+// A plan-only replacement leaves past automatic payments on their own phone.
+// Carry this boundary in later transfers so a return scan cannot erase them.
+const withBoundary=(fields,through)=>through?[...fields,through]:fields;
+const planVersion=g=>[g.key,withBoundary([g.x,g.y,[...planMembers(g)]],g.through)];
+function paymentBoundary(groups,day) {
+  let through='';
+  for(const g of groups) if(g?.through>through) through=g.through;
+  // The other phone can be a calendar day ahead of this one.
+  return through>day?day:through;
+}
 function planGroups(d,versions=[],edit) {
   const groups=new Map(), owners=new Map();
-  function add(key,x=0,y=0) {
-    const group={key,x,y,plans:[],scheduled:[]};
+  function add(key,x=0,y=0,through='') {
+    const group={key,x,y,through,plans:[],scheduled:[]};
     groups.set(key,group);
     return group;
   }
-  for(const [key,[x,y,ids]] of versions) {
-    const group=add(key,x,y);
+  for(const [key,[x,y,ids,through]] of versions) {
+    const group=add(key,x,y,through);
     for(const id of ids) owners.set(id,group);
   }
   if(edit) owners.set(edit.replacement,owners.get(edit.previous));
@@ -25,8 +34,8 @@ function planGroups(d,versions=[],edit) {
     group.plans.push(p);
   }
   for(const e of d.entries) {
-    const id=scheduleId(e);
-    if(id) owners.get(id)?.scheduled.push(e);
+    const group=owners.get(scheduleId(e));
+    if(group && e.date>group.through) group.scheduled.push(e);
   }
   return groups;
 }
@@ -52,8 +61,9 @@ function verifyPlans(pair,d) {
     return {...pair,planVersions:trackPlans(pair,blank(),d)};
   check(Array.isArray(pair.planVersions));
   const keys=new Set(), ids=new Set();
-  for(const [key,[x,y,members]] of pair.planVersions) {
+  for(const [key,[x,y,members,through='']] of pair.planVersions) {
     check(planId(key) && !keys.has(key) && validCounts(x,y) && Array.isArray(members));
+    check(through==='' || validDate(through));
     keys.add(key);
     for(const id of members) {
       check(planId(id) && !ids.has(id));
@@ -64,16 +74,17 @@ function verifyPlans(pair,d) {
   return pair;
 }
 function outgoingPlans(d,pair) {
-  return [...planGroups(d,pair.planVersions).values()].map(g=>[g.key,g.x,g.y,g.plans,g.scheduled]);
+  return [...planGroups(d,pair.planVersions).values()].map(g=>withBoundary([g.key,g.x,g.y,g.plans,g.scheduled],g.through));
 }
 function readPlans(rows,d) {
   const keys=new Set(), members=new Set();
   return rows.map(row=>{
-    check(Array.isArray(row) && row.length===5);
-    const [key,x,y,plans,scheduled]=row;
+    check(Array.isArray(row) && [5,6].includes(row.length));
+    const [key,x,y,plans,scheduled,through='']=row;
     check(planId(key) && !keys.has(key) && validCounts(x,y) && Array.isArray(plans) && Array.isArray(scheduled));
+    check(row.length===5 || (validDate(through) && scheduled.every(e=>e.date>through)));
     keys.add(key);
-    const group={key,x,y,plans,scheduled};
+    const group={key,x,y,plans,scheduled,through};
     for(const id of planMembers(group)) {
       check(planId(id) && !members.has(id));
       members.add(id);
@@ -82,6 +93,59 @@ function readPlans(rows,d) {
     d.entries.push(...scheduled);
     return group;
   });
+}
+
+// Store payments already shown by a disappearing schedule and suppress any
+// backfill from its replacement. Existing rows (including skips) always win.
+function preservePayments(before,after,entries,through) {
+  const old=new Map(before.map(p=>[p.id,p])), incoming=new Map(after.map(p=>[p.id,p]));
+  function pin(p,skip) {
+    if(!p.auto) return;
+    const start=p.auto.slice(0,7)>p.from?p.auto.slice(0,7):p.from;
+    for(let m=start;m<=through.slice(0,7) && (!p.until || m<p.until);m=shift(m,1)) {
+      for(const e of automaticPayments(p,m,through)) {
+        if(entries.has(e.id)) continue;
+        if(entries.size>=500000 || !planId(e.id))
+          throw Error('Cannot preserve the full payment history. Nothing changed.');
+        entries.set(e.id,skip?{...e,skip:true}:e);
+      }
+    }
+  }
+  for(const [id,p] of old) {
+    const other=incoming.get(id);
+    if(other && samePlan({plans:[p]},{plans:[other]})) incoming.delete(id);
+    else pin(p,false);
+  }
+  for(const p of incoming.values()) pin(p,true);
+}
+
+// Use the complete authenticated plan, including unchanged or older versions.
+// A transaction-only packet must never be interpreted as an empty plan.
+function replacePlan(d,pair,changes) {
+  check(changes.hasPlan===true);
+  const plans=changes.plans.flatMap(g=>g.plans), entries=new Map(d.entries.map(e=>[e.id,e]));
+  const through=today();
+  preservePayments(d.plans,plans,entries,through);
+  const next=validate({...d,plans,entries:[...entries.values()]});
+  const local=planGroups(d,pair.planVersions), versions=new Map();
+  for(const g of changes.plans) {
+    const prev=local.get(g.key);
+    let x=Math.max(g.x,prev?.x||0), y=Math.max(g.y,prev?.y||0);
+    if((x>g.x || y>g.y) && !samePlan({plans:prev.plans},{plans:g.plans}))
+      [x,y]=nextVersion(pair.side,x,y);
+    const automatic=g.plans.some(p=>p.auto) || g.scheduled.length || prev?.scheduled.length;
+    const boundary=automatic?through:paymentBoundary([prev,g],through);
+    versions.set(g.key,withBoundary([x,y,g.plans.map(p=>p.id)],boundary));
+    local.delete(g.key);
+  }
+  // Keep deletion clocks for categories absent from the sender, even when
+  // the normal merge has nothing to review or the local version is newer.
+  for(const g of local.values()) {
+    const counts=g.plans.length||g.scheduled.length?nextVersion(pair.side,g.x,g.y):[g.x,g.y];
+    versions.set(g.key,[...counts,[]]);
+  }
+  const updated={...pair,planVersions:[...versions],last:new Date().toISOString()};
+  return {next,pair:verifyPair(updated,next)};
 }
 
 // A category may already exist on both phones under different IDs. Group
@@ -122,20 +186,22 @@ function relatedPlans(local,remote) {
 function reviewPlans(d,pair,groups) {
   if(!groups.length) return [];
   const here=planGroups(d,pair.planVersions), there=new Map(groups.map(g=>[g.key,g]));
-  const result=[];
+  const result=[], day=today();
   for(const keys of relatedPlans(here,there)) {
     const newer=(a,b)=>keys.some(k=>a.has(k) && (!b.has(k) || a.get(k).x>b.get(k).x || a.get(k).y>b.get(k).y));
     if(!newer(there,here)) continue;
-    const local=keys.map(k=>here.get(k)).filter(Boolean), remote=keys.map(k=>there.get(k)).filter(Boolean);
+    const through=paymentBoundary(keys.flatMap(k=>[here.get(k),there.get(k)]),day);
+    const shared=g=>g && through?{...g,scheduled:g.scheduled.filter(e=>e.date>through)}:g;
+    const local=keys.map(k=>shared(here.get(k))).filter(Boolean), remote=keys.map(k=>shared(there.get(k))).filter(Boolean);
     const active=list=>list.some(g=>activePlans(g,current()).length);
-    const same=keys.every(k=>samePlan(here.get(k),there.get(k)));
+    const same=keys.every(k=>samePlan(shared(here.get(k)),shared(there.get(k))));
     const kind=same?'same':newer(here,there)?'conflict':active(local)&&!active(remote)?'delete':
       !local.some(g=>g.plans.length||g.scheduled.length)?'add':'edit';
     const versions=keys.map(key=>{
       const a=here.get(key), b=there.get(key);
       return {key,x:Math.max(a?.x||0,b?.x||0),y:Math.max(a?.y||0,b?.y||0)};
     });
-    result.push({id:'plan:'+keys[0],type:'plan',kind,local,remote,versions});
+    result.push({id:'plan:'+keys[0],type:'plan',kind,local,remote,versions,through});
   }
   return result;
 }
@@ -144,18 +210,21 @@ function applyPlans(d,pair,items,choices,entries) {
   for(const item of items) {
     const choice=choices.get(item.id);
     if(item.kind==='conflict') check(['keep','take'].includes(choice));
+    const selected=choice==='keep'?item.local:item.remote;
+    const through=item.through;
+    if(through) preservePayments(item.local.flatMap(g=>g.plans),selected.flatMap(g=>g.plans),entries,through);
     for(const g of item.local) {
       for(const p of g.plans) plans.delete(p.id);
       for(const e of g.scheduled) entries.delete(e.id);
     }
-    const selected=new Map((choice==='keep'?item.local:item.remote).map(g=>[g.key,g]));
+    const chosen=new Map(selected.map(g=>[g.key,g]));
     for(const {key,x,y} of item.versions) {
-      const g=selected.get(key)||{plans:[],scheduled:[]};
+      const g=chosen.get(key)||{plans:[],scheduled:[]};
       for(const p of g.plans) plans.set(p.id,p);
       for(const e of g.scheduled) entries.set(e.id,e);
       // Record the rejected IDs too, so a return scan removes the losing copy.
       const counts=item.kind==='conflict'?nextVersion(pair.side,x,y):[x,y];
-      versions.set(key,[...counts,[...planMembers(g)]]);
+      versions.set(key,withBoundary([...counts,[...planMembers(g)]],through));
     }
   }
   return {plans:[...plans.values()],planVersions:[...versions]};
