@@ -121,7 +121,11 @@ function activity() {
       [e.date,e.category,e.kind,e.pending?'Pending':'',e.id.includes('@')?'Scheduled':''].filter(Boolean).join(' · '))).join(''))+
       (rows.length>limit?btn('more','Show more'):''):card('<p>No entries here yet.</p>'+btn('entry','Add transaction')));
 }
-let historyPeriod='ytd', historyView='month';
+let historyPeriod='ytd', historyView='month', includeCurrentMonth=true;
+// Keep this display choice local to the app without writing to the ledger.
+const ytdKey=()=>'pocket-ledger:'+new URL('.',location.href).pathname+':includeCurrentMonth';
+try {includeCurrentMonth=localStorage.getItem(ytdKey())!=='false';}
+catch { /* Storage may be disabled. The switch still works for this session. */ }
 const shortMonthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
 function shortMonth(m,acrossYears) {
   const label=shortMonthFormat.format(new Date(m+'-01T12:00:00'));
@@ -197,24 +201,33 @@ main.addEventListener('toggle',event=>{
       postedText(e.amount)+'</span></div>';
   }).join('');
 },true);
+function historyHeadline(period,date) {
+  if(!period.months.length)
+    return '<div>No completed months yet</div><small>January will appear on February 1.</small>';
+  const net=period.actual.net;
+  const status=!period.count?'No posted activity':net>0?'Surplus':net<0?'Deficit':'Break-even';
+  const end=period.end===date.slice(0,7)?date:period.end+'-'+pad(days(period.end));
+  const format=d=>new Date(d+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+  const range=period.start+'-01'===end?format(end):format(period.start+'-01')+' – '+format(end);
+  return '<strong>'+(net>0?'+':'')+money(net)+'</strong><div>'+status+'</div><small>'+range+'</small>';
+}
 function cashHistoryView(date,years) {
   const options=[['ytd','Year to date'],['12m','Last 12 months'],...[...years].map(y=>[y,y])];
   if(!options.some(([key])=>key===historyPeriod)) historyPeriod='ytd';
   const picker='<select id="historyPeriod" aria-label="Cash flow period">'+options.map(([key,name])=>
     '<option value="'+key+'"'+(key===historyPeriod?' selected':'')+'>'+name+'</option>').join('')+'</select>';
-  const period=cashHistory(data,historyPeriod,date), net=period.actual.net;
+  const period=cashHistory(data,historyPeriod,date,includeCurrentMonth);
   const title=historyPeriod==='ytd'?'YTD net cash':historyPeriod==='12m'?'12-month net cash':historyPeriod+' net cash';
-  const status=!period.count?'No posted activity':net>0?'Surplus':net<0?'Deficit':'Break-even';
   const openMonth=period.end===date.slice(0,7);
-  const end=openMonth?date:period.end+'-31';
-  const format=d=>new Date(d+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
-  const dateRange=period.start+'-01'===end?format(end):format(period.start+'-01')+' – '+format(end);
+  const toggle=historyPeriod==='ytd'?'<label class="ytd-toggle">Include current month'+
+    '<input type="checkbox" role="switch" id="includeCurrentMonth"'+(includeCurrentMonth?' checked':'')+'></label>':'';
   const views='<div class="entry-tabs history-switch" role="group" aria-label="Group history">'+
     ['month','category'].map(view=>'<button type="button" data-action="historyView" data-id="'+view+
       '" aria-pressed="'+(historyView===view)+'">By '+view+'</button>').join('')+'</div>';
   const header=row('<h1>History</h1>',picker)+
-    '<div class="hero cash-hero'+(net<0?' deficit':'')+'"><small>'+title+'</small>'+
-    '<strong>'+(net>0?'+':'')+money(net)+'</strong><div>'+status+'</div><small>'+dateRange+'</small></div>'+views;
+    '<div class="hero cash-hero'+(period.actual.net<0?' deficit':'')+'"><small>'+title+'</small>'+
+    historyHeadline(period,date)+toggle+'</div>'+views;
+  if(!period.months.length) return header;
   if(historyView==='category') return header+categoryHistory(period,date);
   return header+cashChart(period)+card('<h3>Income − expenses − savings</h3>'+cashTable(period)+
       '<p>Posted totals exclude pending and future entries.'+(openMonth?' The plan includes all of '+monthName(period.end)+'.':'')+'</p>');
@@ -343,7 +356,7 @@ function settings() {
     '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
     card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
     '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
-    '<h3>Pocket Ledger 2.7.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+    '<h3>Pocket Ledger 2.7.1</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
 }
 async function storageInfo() {
   const persistent=await navigator.storage?.persisted?.().catch(()=>false);
@@ -517,6 +530,14 @@ dialog.addEventListener('close',()=>{
 document.addEventListener('change',event=>{
   const t=event.target;
   if(t.id==='historyPeriod') {historyPeriod=t.value;render();$('#historyPeriod').focus();return;}
+  if(t.id==='includeCurrentMonth') {
+    includeCurrentMonth=t.checked;
+    try {localStorage.setItem(ytdKey(),String(includeCurrentMonth));}
+    catch {notice('This choice will last until the app reloads.');}
+    render();
+    $('#includeCurrentMonth').focus({preventScroll:true});
+    return;
+  }
   if(t.type==='month' && t.id!=='shareMonth' && validMonth(t.value)) {month=t.value;filter='';render();}
   if(t.type==='file') {
     const file=t.files[0]; t.value='';

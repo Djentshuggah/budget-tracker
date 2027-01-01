@@ -79,6 +79,55 @@ test('YTD includes the open month and gaps, excludes future, skipped, pending an
   assert.equal(r.months.at(-1).cumulative,r.actual.net);
 });
 
+test('completed YTD months exclude the open month from charts, plans, posted totals and categories together',()=>{
+  const d=ledger([
+    plan('Pay','Income',250000,{auto:'2026-01-01',anchor:'2026-01-01'}),
+    plan('Food','Expense',50000),
+    plan('Save','Savings',20000),
+    plan('Gym','Expense',4000,{from:'2026-03',auto:'2026-03-01',anchor:'2026-03-01'})
+  ],[
+    entry('2026-01-04','Save','Savings',20000),
+    entry('2026-01-20','Food','Expense',41000),
+    entry('2026-02-28','Food','Expense',54000),
+    entry('2026-02-28','Save','Savings',20000),
+    entry('2026-03-01','Food','Expense',8000),
+    entry('2026-03-01','Other','Expense',500)
+  ]);
+  const all=cashHistory(d,'ytd','2026-03-01');
+  const closed=cashHistory(d,'ytd','2026-03-01',false);
+  assert.deepEqual(closed,cashHistory(d,'ytd','2026-02-28'));
+  assert.equal(closed.end,'2026-02');
+  assert.equal(closed.count,6);
+  assert.deepEqual(closed.planned,{income:500000,expenses:100000,savings:40000,net:360000});
+  assert.deepEqual(closed.actual,{income:500000,expenses:95000,savings:40000,net:365000});
+  assert.deepEqual(closed.months.map(r=>r.cumulative),[189000,365000]);
+  assert.deepEqual(closed.categories.map(c=>c.name),['Pay','Food','Save']);
+  assert.ok(closed.categories.every(c=>c.months.length===2));
+  assert.equal(all.count,10);
+  assert.equal(all.categories.length,5);
+  assert.deepEqual(cashHistory(d,'ytd','2026-03-01',true),all);
+  assert.deepEqual(cashHistory(d,'ytd','2026-04-01',false),all);
+});
+
+test('excluding January gives an empty YTD without falling back to last year or changing other periods',()=>{
+  const d=ledger([plan('Pay','Income',10000)],[
+    entry('2025-12-31','Food','Expense',100),
+    entry('2026-01-01','Pay','Income',9000)
+  ]);
+  const date='2026-01-31';
+  const r=cashHistory(d,'ytd',date,false);
+  assert.equal(r.start,'2026-01');
+  assert.equal(r.end,null);
+  assert.deepEqual(r.months,[]);
+  assert.deepEqual(r.categories,[]);
+  assert.equal(r.count,0);
+  assert.deepEqual(r.planned,{income:0,expenses:0,savings:0,net:0});
+  assert.deepEqual(r.actual,r.planned);
+  assert.deepEqual(cashHistory(d,'ytd','2026-02-01',false),cashHistory(d,'ytd',date));
+  for(const period of ['12m','2025'])
+    assert.deepEqual(cashHistory(d,period,date,false),cashHistory(d,period,date));
+});
+
 test('irregular payments can land in another month without distorting cumulative totals',()=>{
   const d=ledger([
     plan('Annual','Expense',360000,{repeat:'Yearly',anchor:'2026-01-10'}),

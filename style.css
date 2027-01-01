@@ -62,7 +62,14 @@ section,.card{background:var(--paper);border-radius:20px;border:1px solid var(--
 .cash-hero.deficit small{color:#ffdfdf}
 .cash-hero strong{margin-bottom:8px}
 .cash-hero div{font-weight:700}
-.cash-hero small:last-child{width:100%;margin-bottom:0}
+.cash-hero small:last-of-type{width:100%;margin-bottom:0}
+.ytd-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;border-top:1px solid #ffffff40;margin:12px 0 -10px;cursor:pointer;font-size:.92rem}
+#includeCurrentMonth{appearance:none;display:flex;align-items:center;flex:none;width:42px;height:24px;padding:3px;margin:0;border:1px solid #ffffffa6;border-radius:16px;background:#0003;cursor:pointer}
+#includeCurrentMonth:before{content:"";width:16px;height:16px;border-radius:50%;background:#fff}
+#includeCurrentMonth:checked{background:#84e5c5;border-color:#84e5c5;justify-content:flex-end}
+#includeCurrentMonth:checked:before{background:#103f41}
+#includeCurrentMonth:focus-visible{outline:2px solid #fff;outline-offset:3px}
+@media(forced-colors:active){#includeCurrentMonth{appearance:auto}#includeCurrentMonth:before{display:none}}
 #historyPeriod{font-size:1rem}
 .net-key,.net-month summary{display:grid;grid-template-columns:4.3em minmax(0,1fr) 7em;column-gap:8px;align-items:center;font-size:.875rem}
 .net-key{color:var(--muted);font-weight:600;padding:6px 0}

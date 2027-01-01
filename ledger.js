@@ -133,13 +133,14 @@ function categoryEntries(data,month,key,through=today()) {
     categoryKey({kind:e.kind,name:e.category})===key);
 }
 
-// All periods use local calendar months. The open month contributes posted
-// entries through today and its full plan, even when no transactions exist.
-function cashHistory(data,period='ytd',through=today()) {
+// The open month contributes both its full plan and entries posted to date.
+// Keep the YTD start in this year even when January is excluded.
+function cashHistory(data,period='ytd',through=today(),includeCurrentMonth=true) {
   const currentMonth=through.slice(0,7), year=through.slice(0,4);
   check(period==='ytd' || period==='12m' || (validMonth(period+'-01') && period<year));
-  const end=period==='ytd'||period==='12m'?currentMonth:period+'-12';
-  const start=period==='12m'?shift(end,-11):end.slice(0,4)+'-01';
+  const last=period==='ytd'||period==='12m'?currentMonth:period+'-12';
+  const start=period==='12m'?shift(last,-11):last.slice(0,4)+'-01';
+  const end=period==='ytd'&&!includeCurrentMonth?shift(currentMonth,-1):last;
   const months=[], categories=new Map();
   let cumulative=0;
   for(let m=start;m<=end;m=shift(m,1)) {
@@ -150,7 +151,7 @@ function cashHistory(data,period='ytd',through=today()) {
   }
   const totals=field=>cashFlow(sum(months,r=>r[field].income),sum(months,r=>r[field].expenses),
     sum(months,r=>r[field].savings));
-  return {start,end,months,categories:[...categories.values()],planned:totals('planned'),
+  return {start,end:months.length?end:null,months,categories:[...categories.values()],planned:totals('planned'),
     actual:totals('actual'),count:sum(months,r=>r.count)};
 }
 function estimate(data) {
