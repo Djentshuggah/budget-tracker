@@ -10,14 +10,19 @@ Use the plus button to log spending. Negative amounts record refunds. Pending an
 
 ## Sync by QR
 
-Use two trusted phones. Back up both ledgers first. Make sure both use the same currency. No currency conversion occurs. Enable device encryption on each phone under Sync or Settings. Use independent local passwords and keep each one safe.
+Use two trusted phones. Back up both ledgers first. Check Settings on each phone for Pocket Ledger 2.4.0 or later to share plans. Keep an existing pairing. If an older version is still open, visit online, close all app windows and reopen. Use the same currency on both phones. No currency conversion occurs. Enable device encryption on each phone under Sync or Settings. Use independent local passwords and keep each one safe.
 
 1. On the first phone tap Sync → Start pairing. On the second tap Sync → Scan pairing code and aim the rear camera at the first screen.
 2. Tap Scan reply on the first phone and scan the second screen. Compare the eight digits in person. Tap Numbers match on both only when identical. Cancel if they differ.
-3. Tap Share transactions, choose the month or all months, then Show QR code. On the receiving phone tap Scan transactions. Hold the entire code in view until the review appears. Codes repeat for larger transfers. Pause and advance manually if needed. With reduced motion enabled, use Play or Next.
-4. Review entries and deletions, choose a version for conflicting edits and confirm Import transactions. Possible independent duplicates are skipped unless selected. Swap roles and scan again to send updates back. Rescanning the same versions does not duplicate them. For large histories send one month at a time.
+3. Tap **Share updates**. The default sends transactions and the full plan. You can also choose **Plan only** or **Transactions only**. The month filter applies to transactions. You can share the plan even when the selected month has no transactions.
+4. Tap **Show QR code**. On the receiving phone tap **Scan updates**. Hold the entire code in view until the review appears. Codes repeat for larger transfers. Pause and advance manually if needed. With reduced motion enabled, use Play or Next.
+5. Review the additions, edits and removals. For each conflict, compare the two versions and choose which phone's version to keep. Tap **Import updates**. Swap roles and scan again to send the other phone's changes and conflict decisions back. Rescanning the same versions does not duplicate them.
 
-Only stored manual and receipt entries, including pending, income, savings, descriptions and category labels, transfer. Automatic schedules and their overrides, category plans, projects, device settings, passwords and bank links remain separate. Choose the new month for an entry moved between months. Deletions use the last transaction month and are tracked after pairing. Identical IDs identify shared records. Similar entries created separately can have different IDs. Check both histories and resolve any duplicates. Transfers are limited to 300 frames, 5000 rows and 2 MB before compression.
+**Plans** include expense, income and savings categories, amounts, earlier versions, repeating schedules, automatic logging and saved changes or skips for those schedules. Each phone calculates automatic payments locally. Editing or removing a category preserves prior months. Changes to different categories merge independently. If both phones change the same category, or already have overlapping categories with the same name and type, the review lets you choose one version, including its associated payment history. Deletions are tracked from pairing or the upgrade to plan sharing. A missing category from before that point cannot be distinguished from a new category on the other phone.
+
+**Transactions** include manual and receipt entries, pending items, income, savings, descriptions and category labels. Choose the new month for a moved entry. Deletions use the last recorded month. Possible independent duplicates are skipped unless selected. When renaming a category, include the current month's transactions to send updated labels too. Choose **Transactions only** when sharing with version 2.3. Projects, settings, passwords and bank links stay on each device.
+
+Transfers are limited to 300 frames, 5000 records and 2 MB before compression. For large histories, send the plan separately and transactions one month at a time.
 
 No sync server or network connection is required after installation. Camera permission is needed only to scan. Pairing exchanges public keys. Web Crypto uses P-256 ECDH, HKDF with SHA-256 and AES-256-GCM with a fresh random IV per transfer. The pairing key and revision counters stay inside the encrypted local ledger. Only a complete, authenticated transfer from this pairing can be reviewed. Application updates retain the pairing. Full replacement or a device change requires pairing again. Pairing state is excluded from backups. Disconnect each phone separately to stop sharing. Disconnecting cannot remove data already imported on another phone.
 
@@ -70,3 +75,7 @@ Keep a private archive of this release and the recovery instructions alongside s
 Before updates, test a restore and make a fresh backup. Deploy all assets together, bump the worker cache version and app version, then reopen online and check Settings. The worker retires only its own old caches. IndexedDB version 2 wraps version 1 records in an upgrade transaction. Close other windows if blocked. On failure retain the browser profile, retry with a compatible version and avoid clearing storage. Future migrations must preserve records and abort on validation failures. Do not downgrade a live database. Recover to a separate origin from a tested compatible backup.
 
 Large ledgers require free space and memory for a complete snapshot, encryption and recovery copy. The validator allows up to 500000 records per table. Check capacity periodically, verify restores and retain compatible versions. No browser or free hosting service guarantees permanent availability.
+
+## Testing QR sync
+
+Run `node --test tests/sync.test.mjs` with Node.js 22.12 or later. These tests use synthetic ledgers and the bundled QR encoder and decoder. No package installation or connection to an existing ledger is needed.

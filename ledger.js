@@ -20,6 +20,7 @@ const validMonth = m => typeof m==='string' && /^(19|20|21)\d\d-(0[1-9]|1[0-2])$
 const validDate = d => typeof d==='string' && /^\d{4}-\d\d-\d\d$/.test(d) &&
   validMonth(d.slice(0,7)) && +d.slice(8)>0 && +d.slice(8)<=days(d.slice(0,7));
 const activePlans = (data,m) => data.plans.filter(p=>p.from<=m && (!p.until || m<p.until));
+const categoryKey = p => p.kind+'|'+p.name.trim().toLowerCase();
 function dates(p,m) {
   const n = days(m), a = p.anchor;
   if (p.repeat==='Selected months' && !p.months.includes(+m.slice(5))) return [];
@@ -152,7 +153,7 @@ function validate(data) {
   }
   const ends=new Map();
   for(const p of [...data.plans].sort((a,b)=>a.from.localeCompare(b.from))) {
-    const key=p.kind+'|'+p.name.trim().toLowerCase();
+    const key=categoryKey(p);
     if(ends.get(key)>p.from) throw Error('A category with this name already exists.');
     ends.set(key,p.until||'9999-12');
   }

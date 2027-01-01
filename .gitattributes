@@ -1,0 +1,5 @@
+# Keep local checkouts byte-compatible with the assets verified by sw.js.
+* text=auto eol=lf
+*.png binary
+*.wasm binary
+*.traineddata binary

@@ -90,6 +90,9 @@ header button{padding-inline:8px}
 .sync-actions{display:grid;gap:6px}
 .transfer{text-align:center}
 .transfer .card{text-align:left}
+.transfer h4{margin:12px 0 0;font-size:.9rem}
+.transfer .card p strong{font-size:1rem;color:var(--ink)}
+.transfer summary{cursor:pointer;color:var(--accent);font-size:.88rem;padding:6px 0}
 .transfer h1{margin:5px 0}
 .transfer .digits{letter-spacing:.12em;font-weight:700;font-size:1.6rem}
 .transfer .primary,.transfer>button{width:100%;margin-top:7px}

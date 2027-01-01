@@ -209,7 +209,7 @@ function settings() {
     '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
     card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
     '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
-    '<h3>Pocket Ledger 2.3.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+    '<h3>Pocket Ledger 2.4.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
 }
 async function storageInfo() {
   const persistent=await navigator.storage?.persisted?.().catch(()=>false);
@@ -304,7 +304,7 @@ function category(p={}) {
     '<p>For irregular bills, choose a payment date to budget the full amount when due. Leave blank for a monthly average.</p>'+
     toggle('automatic','Log automatically',p.auto)+input('auto','Log from',p.auto||today(),'date')+
     '<p>Automatic payments are assumed paid. Do not enter them again. Changes keep payments already due.</p>'+
-    removeButton('removePlan',p),(next,v)=>{
+    removeButton('removePlan',p),(next,v,options)=>{
       if(v.automatic && (!v.auto || !v.anchor)) throw Error('Choose both dates for automatic logging.');
       if(v.automatic && v.auto!==p.auto && v.auto.slice(0,7)<current()) throw Error('Start automatic logging this month or later.');
       if(v.repeat==='Twice monthly' && (+v.anchor.slice(8)>27 || +v.second<=(+v.anchor.slice(8)||1)))
@@ -313,6 +313,7 @@ function category(p={}) {
         repeat:v.repeat,anchor:v.anchor,interval:Number(v.interval),second:Number(v.second),
         months:v.repeat==='Selected months'?v.months.split(',').map(Number):[],auto:v.automatic?v.auto:''};
       changePlan(next,p.id?p:null,item);
+      if(p.id) options.planEdit={previous:p.id,replacement:item.id};
     });
   const el=form.elements;
   function options() {
@@ -364,8 +365,9 @@ form.addEventListener('submit',async event=>{
   button.disabled=true;
   try {
     const next=['Save','Remove'].includes(button.textContent)?structuredClone(data):null;
-    const result=await saveAction(next,Object.fromEntries(new FormData(form)));
-    if(result!==false) await commit(result||next,{safety:form.dataset.safety==='true'});
+    const options={safety:form.dataset.safety==='true'};
+    const result=await saveAction(next,Object.fromEntries(new FormData(form)),options);
+    if(result!==false) await commit(result||next,options);
   } catch(error) {fail(error);}
   finally {submitting=false;button.disabled=false;}
 });
@@ -398,7 +400,7 @@ async function act(action,id) {
     case 'pairScan':if(secret && !pairing) return camera('start');return;
     case 'sendQr':if(pairing) return chooseShare();return;
     case 'readQr':if(pairing) return camera('receive');return;
-    case 'unpair':return confirmChange('Disconnect this phone?', 'Transactions stay on both phones. Disconnect on the other phone too. Pair again to resume sharing.',async()=>{
+    case 'unpair':return confirmChange('Disconnect this phone?', 'Plans and transactions stay on both phones. Disconnect on the other phone too. Pair again to resume sharing.',async()=>{
       await commit(data,{pair:null,prefs,message:'Disconnected on this phone'});
       return false;
     },'Disconnect');

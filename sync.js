@@ -6,8 +6,9 @@ const eligible=e=>!e.skip && !e.id.includes('@');
 const indexedEntries=d=>new Map(d.entries.filter(eligible).map(e=>[e.id,e]));
 const identical=(a,b)=>schema.entries.every(k=>a?.[k]===b?.[k]);
 const nextVersion=(side,x=0,y=0)=>[x+Number(side===0),y+Number(side===1)];
-function trackEdits(pair,old,next) {
-  if(!pair || old.entries===next.entries) return pair;
+const validCounts=(x,y)=>[x,y].every(n=>Number.isSafeInteger(n)&&n>=0&&n<Number.MAX_SAFE_INTEGER) && x+y>0;
+function trackEdits(pair,old,next,planEdit) {
+  if(!pair || (old.entries===next.entries && old.plans===next.plans)) return pair;
   const before=indexedEntries(old), after=indexedEntries(next), versions=new Map(pair.versions);
   for(const id of new Set([...before.keys(),...after.keys()])) {
     const a=before.get(id), b=after.get(id);
@@ -15,7 +16,7 @@ function trackEdits(pair,old,next) {
     const [x,y]=versions.get(id)||[0,0];
     versions.set(id,[...nextVersion(pair.side,x,y),(b||a).date]);
   }
-  return {...pair,versions:[...versions]};
+  return {...pair,versions:[...versions],planVersions:trackPlans(pair,old,next,planEdit)};
 }
 function verifyPair(pair,d) {
   check([0,1].includes(pair.side) && decode(pair.material).length===32 && Array.isArray(pair.versions));
@@ -26,7 +27,7 @@ function verifyPair(pair,d) {
     ids.add(id);
   }
   check(d.entries.every(e=>!eligible(e)||ids.has(e.id)));
-  return pair;
+  return verifyPlans(pair,d);
 }
 const pairingCurve={name:'ECDH',namedCurve:'P-256'};
 async function handshake() {
@@ -69,9 +70,23 @@ function outgoing(d,pair,period) {
   }
   return rows;
 }
-async function makeCodes(rows,pair,period) {
-  const bytes=encoder.encode(JSON.stringify([pair.side,period,rows]));
-  if(bytes.length>2000000 || rows.length>5000) throw Error('Too many changes. Choose one month.');
+function checkSize(rows,plans) {
+  check(Array.isArray(rows) && Array.isArray(plans) && rows.length+plans.length>0);
+  let size=rows.length;
+  for(const row of plans) {
+    check(Array.isArray(row) && Array.isArray(row[3]) && Array.isArray(row[4]));
+    size+=Math.max(1,row[3].length+row[4].length);
+  }
+  check(size<=5000);
+}
+async function makeCodes(rows,pair,period,plans=[]) {
+  checkSize(rows,plans);
+  // Keep transaction-only transfers readable by 2.3. An older receiver
+  // rejects a combined packet instead of silently dropping its plan.
+  const packet=[pair.side,period,rows];
+  if(plans.length) packet.push(plans);
+  const bytes=encoder.encode(JSON.stringify(packet));
+  if(bytes.length>2000000) throw Error('Too many changes. Choose one month.');
   let payload=bytes;
   if(typeof CompressionStream==='function') payload=await compressBytes(bytes,false);
   const iv=randomBytes(12);
@@ -98,22 +113,24 @@ async function receiveBatch(batch,pair) {
   let bytes=new Uint8Array(await crypto.subtle.decrypt(transferCipher(decode(batch.iv)),await transferKey(pair),decode(body)));
   if(bytes[0]===31 && bytes[1]===139) bytes=await compressBytes(bytes,true);
   const packet=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-  check(Array.isArray(packet) && packet.length===3);
-  const [side,period,rows]=packet;
-  check(side===1-pair.side && (period==='' || validMonth(period)) && Array.isArray(rows) && rows.length>0 && rows.length<=5000);
+  check(Array.isArray(packet) && [3,4].includes(packet.length));
+  const [side,period,rows,plans=[]]=packet;
+  check(side===1-pair.side && (period==='' || validMonth(period)));
+  checkSize(rows,plans);
   const ids=new Set(), d=blank();
   const changes=rows.map(row=>{
     check(Array.isArray(row) && [4,9].includes(row.length));
     const [id,x,y,date,name,amount,kind,category,pending]=row;
     check(typeof id==='string' && /^[\w-]{1,120}$/.test(id) && !ids.has(id) && validDate(date) && date.startsWith(period) &&
-      [x,y].every(n=>Number.isSafeInteger(n)&&n>=0&&n<Number.MAX_SAFE_INTEGER) && x+y>0);
+      validCounts(x,y));
     ids.add(id);
     const entry=row.length===4?null:{id,name,date,amount,kind,category,pending,skip:false};
     if(entry) d.entries.push(entry);
     return {id,x,y,date,entry};
   });
+  const groups=readPlans(plans,d);
   validate(d);
-  return changes;
+  return {entries:changes,plans:groups};
 }
 
 // Each phone increments only its own counter. Neither clock time nor scan order decides conflicts.
@@ -121,7 +138,7 @@ function reviewChanges(d,pair,changes) {
   const versions=new Map(pair.versions), entries=indexedEntries(d), result=[];
   const signature=e=>JSON.stringify([e.date,e.name.toLowerCase(),e.amount,e.kind,e.category]);
   const known=new Set([...entries.values()].map(signature));
-  for(const change of changes) {
+  for(const change of changes.entries) {
     const {id,x,y,entry}=change, local=entries.get(id);
     const [a,b]=versions.get(id)||[0,0];
     if(x<=a && y<=b) continue;
@@ -130,11 +147,12 @@ function reviewChanges(d,pair,changes) {
     const kind=same?'same':x<a || y<b?'conflict':!entry?'delete':local?'edit':known.has(signature(entry))?'possible':'add';
     result.push({...change,kind,local,counts});
   }
-  return result;
+  return result.concat(reviewPlans(d,pair,changes.plans));
 }
 function applyChanges(d,pair,items,choices) {
   const versions=new Map(pair.versions), rows=new Map(d.entries.map(e=>[e.id,e]));
   for(const item of items) {
+    if(item.type==='plan') continue;
     const {id,entry,kind,local,counts,date}=item;
     const choice=choices.get(id);
     if(kind==='possible' && choice!=='add') continue;
@@ -145,8 +163,9 @@ function applyChanges(d,pair,items,choices) {
     else rows.delete(id);
     versions.set(id,[...resolved,value?.date||date]);
   }
-  const next=validate({...d,entries:[...rows.values()]});
-  return {next,pair:verifyPair({...pair,versions:[...versions],last:new Date().toISOString()},next)};
+  const {plans,planVersions}=applyPlans(d,pair,items.filter(i=>i.type==='plan'),choices,rows);
+  const next=validate({...d,plans,entries:[...rows.values()]});
+  return {next,pair:verifyPair({...pair,versions:[...versions],planVersions,last:new Date().toISOString()},next)};
 }
 
 let stopTransfer=null, session=0;
@@ -157,16 +176,16 @@ function endTransfer() {
 }
 function syncPage() {
   const heading='<h1>Sync</h1>';
-  if(!pairing) return heading+card('<h2>Pair two phones</h2><p>Exchange transactions in person. No account, server or internet needed once installed.</p>'+
+  if(!pairing) return heading+card('<h2>Pair two phones</h2><p>Share transactions and your plan in person. No account, server or internet needed once installed.</p>'+
     (secret?'<p>Start on one phone and choose Scan pairing code on the other. Only pair with someone you trust.</p>'+
     btn('pairStart','Start pairing','','primary')+' '+btn('pairScan','Scan pairing code'):
     '<p>Enable device encryption first to protect the pairing key. Each phone can have its own password.</p>'+btn('encrypt','Enable encryption','','primary')))+
-    '<p>Only recorded transactions are shared. Keep plans, automatic payments and projects separate. Use the same currency on both phones.</p>';
+    '<p>Use the same currency on both phones. Plans include automatic payments. Projects, settings and bank shortcuts stay private.</p>';
   return heading+card(row('<h2>Paired</h2>','<small>'+esc(pairing.match)+'</small>')+
     '<p>'+(pairing.last?'Last import · '+esc(new Date(pairing.last).toLocaleString()):'Ready for your first transfer')+'</p>'+
-    '<div class="sync-actions">'+btn('sendQr','Share transactions','','primary')+btn('readQr','Scan transactions')+'</div>')+
-    card('<h3>Two-way updates</h3><p>Show a code on one phone and scan it on the other. Swap roles to send changes back. Repeated scans skip records already received.</p>'+
-    '<p>Transfers include manual and scanned entries, edits and deletions. Match currencies first. Automatic entries, settings, shortcuts and plans stay local.</p>')+
+    '<div class="sync-actions">'+btn('sendQr','Share updates','','primary')+btn('readQr','Scan updates')+'</div>')+
+    card('<h3>Two-way updates</h3><p>Show a code on one phone and scan it on the other. Review changes, then swap roles to send changes back. Repeated scans skip records already received.</p>'+
+    '<p>Use version 2.4 or later and the same currency on both phones for plan sharing. Projects, settings and bank shortcuts stay private.</p>')+
     btn('unpair','Disconnect phones','','bad');
 }
 const backSync=()=>btn('sync','Back to Sync');
@@ -177,7 +196,7 @@ function syncView(title,html) {
   return session;
 }
 function syncError(message) {
-  syncView('Sync paused',card('<p>'+esc(message)+'</p><p>No transactions were changed.</p>'));
+  syncView('Sync paused',card('<p>'+esc(message)+'</p><p>No changes were saved.</p>'));
 }
 const canvasQR='<canvas id="code" aria-label="QR code"></canvas>';
 function paint(canvas,text,encodeQR) {
@@ -214,35 +233,51 @@ async function comparePair(local,remote,side) {
   };
 }
 function chooseShare() {
-  let shareMonth=month;
-  syncView('Share transactions',card('<label>Period<select id="scope"><option>One month</option><option>All months</option></select></label>'+
+  let shareMonth=month, rows=[], plans=[];
+  syncView('Share updates',card('<label>Share<select id="contents"><option value="both">Transactions and plan</option><option value="plan">Plan only</option><option value="entries">Transactions only</option></select></label>'+
+    '<div id="transactionOptions"><label>Transaction period<select id="scope"><option>One month</option><option>All months</option></select></label>'+
     '<input type="month" id="shareMonth" aria-label="Month to share" min="1900-01" max="2199-12" value="'+month+'">'+
-    '<p id="summary"></p><button type="button" id="showCodes" class="primary">Show QR code</button>')+
-    '<p>Includes descriptions and category names. Edits that move a transaction appear in its new month. Deletions use the last recorded month.</p>');
+    '<p>Includes descriptions and categories. Moved entries appear in their new month. Deletions use the last recorded month.</p></div>'+
+    '<p id="planInfo">The full plan covers all months. It includes past versions, deletions, automatic schedules and saved changes to individual payments.</p>'+
+    '<p id="summary" aria-live="polite"></p><button type="button" id="showCodes" class="primary">Show QR code</button>'));
   function update() {
-    const all=$('#scope').selectedIndex===1;
+    const contents=$('#contents').value, includeEntries=contents!=='plan', includePlan=contents!=='entries';
+    const all=$('#scope').selectedIndex===1 || !includeEntries;
+    $('#transactionOptions').hidden=!includeEntries;
     $('#shareMonth').hidden=all;
+    $('#planInfo').hidden=!includePlan;
     shareMonth=all?'':$('#shareMonth').value;
-    const rows=all || validMonth(shareMonth)?outgoing(data,pairing,shareMonth):[];
-    const removed=rows.filter(r=>r.length===4).length;
-    $('#summary').textContent=(rows.length-removed)+' recorded · '+removed+' deleted since pairing';
-    $('#showCodes').disabled=!rows.length;
+    const valid=all || validMonth(shareMonth);
+    rows=includeEntries && valid?outgoing(data,pairing,shareMonth):[];
+    plans=includePlan?outgoingPlans(data,pairing):[];
+    const summary=[];
+    if(includeEntries) {
+      const removed=rows.filter(r=>r.length===4).length, stored=rows.length-removed;
+      summary.push(stored+(stored===1?' transaction':' transactions'),removed+' deleted');
+    }
+    if(includePlan) {
+      const count=activePlans(data,current()).length;
+      summary.push(count+(count===1?' current category':' current categories'));
+      if(plans.length && !count) summary.push('Includes plan history or removals');
+    }
+    $('#summary').textContent=!valid?'Choose a transaction month.':!rows.length && !plans.length?
+      'Nothing to share for this selection.':summary.join(' · ');
+    $('#showCodes').disabled=!valid || !(rows.length || plans.length);
   }
-  $('#scope').onchange=$('#shareMonth').onchange=update;
-  $('#showCodes').onclick=()=>shareCodes(shareMonth);
+  $('#contents').onchange=$('#scope').onchange=$('#shareMonth').onchange=update;
+  $('#showCodes').onclick=()=>shareCodes(shareMonth,rows,plans);
   update();
 }
-async function shareCodes(period) {
-  const token=syncView('Share transactions','<p>Encrypting…</p>');
+async function shareCodes(period,rows,plans) {
+  const token=syncView('Share updates','<p>Encrypting…</p>');
   try {
-    const rows=outgoing(data,pairing,period);
-    const [frames,qr]=await Promise.all([makeCodes(rows,pairing,period),import('./index.js')]);
+    const [frames,qr]=await Promise.all([makeCodes(rows,pairing,period,plans),import('./index.js')]);
     if(token!==session) return;
     const multi=frames.length>1;
-    syncView('Share transactions','<p>On the other phone tap Scan transactions. '+(multi?'Hold steady until all frames arrive.':'')+'</p>'+
+    syncView('Share updates','<p>On the other phone tap Scan updates. '+(multi?'Hold steady until all frames arrive.':'')+'</p>'+
       canvasQR+'<div id="frame" aria-live="off"></div>'+
       (multi?'<div class="qr-controls"><button id="prev">Previous</button><button id="pause">Pause</button><button id="next">Next</button></div>':'')+
-      '<p>Encrypted · '+(period?monthName(period):'All months')+'</p>');
+      '<p>Encrypted'+(rows.length?' · '+(period?monthName(period):'All months'):'')+(plans.length?' · Full plan':'')+'</p>');
     let i=0, interval;
     function draw(step=0) {
       i=(i+step+frames.length)%frames.length;
@@ -259,12 +294,12 @@ async function shareCodes(period) {
       if(matchMedia('(prefers-reduced-motion: reduce)').matches) pause(); else play();
     }
     stopTransfer=()=>clearInterval(interval);
-  } catch {if(page==='sync' && data) syncError('Could not create codes. Try sharing a single month or reconnect to finish setup.');}
+  } catch {if(page==='sync' && data) syncError('Could not create codes. Try sharing the plan separately, sending one month of transactions or reconnecting to finish setup.');}
 }
 
 async function camera(mode,local) {
   const receive=mode==='receive', batch={};
-  const token=syncView(receive?'Scan transactions':mode==='reply'?'Scan reply':'Scan pairing code',
+  const token=syncView(receive?'Scan updates':mode==='reply'?'Scan reply':'Scan pairing code',
     '<video autoplay playsinline muted aria-label="QR scanner"></video><p id="reader">Allow camera access and center the code.</p>'+
     '<progress aria-label="Frames received" hidden></progress>');
   const video=main.querySelector('video'), status=$('#reader'), progress=main.querySelector('progress');
@@ -333,23 +368,43 @@ async function camera(mode,local) {
 function describe(e) {
   return e?esc([e.date,e.name,e.kind,e.category,money(e.amount),e.pending?'Pending':''].filter(Boolean).join(' · ')):'Deleted';
 }
+function describePlans(groups) {
+  const plans=groups.flatMap(g=>g.plans);
+  const month=current(), currentPlans=activePlans({plans},month);
+  const details=p=>'<p><strong>'+esc(p.name)+'</strong> · '+esc([p.kind,money(p.amount),schedule(p),
+    p.repeat==='Selected months'?'Months '+p.months.join(', '):'',
+    p.anchor?'Reference '+p.anchor:'',p.repeat==='Twice monthly'?'Second day '+p.second:'',
+    p.auto?'Log from '+p.auto:'',p.from+' – '+(p.until?shift(p.until,-1):'ongoing'),
+    currentPlans.includes(p) && p.repeat!=='Monthly'?monthName(month)+' target '+money(target(p,month)):''
+  ].filter(Boolean).join(' · '))+'</p>';
+  const history=plans.filter(p=>!currentPlans.includes(p));
+  const saved=groups.flatMap(g=>g.scheduled);
+  return (currentPlans.map(details).join('')||'<p>No current category</p>')+
+    (history.length?'<details><summary>Other plan versions ('+history.length+')</summary>'+history.map(details).join('')+'</details>':'')+
+    (saved.length?'<details><summary>Saved automatic payments ('+saved.length+')</summary>'+
+      saved.map(e=>'<p>'+(e.skip?'Skipped · ':'')+describe(e)+'</p>').join('')+'</details>':'');
+}
 function showReview(changes) {
   const items=reviewChanges(data,pairing,changes);
   const count=k=>items.filter(i=>i.kind===k).length;
-  const same=count('same')+changes.length-items.length;
-  const summary=count('add')+' new · '+count('edit')+' edited · '+count('delete')+' removed · '+same+' unchanged';
+  const summary=count('add')+' new · '+count('edit')+' edited · '+count('delete')+' removed';
   const preview=items.map((item,i)=>{
     if(item.kind==='same') return '';
     const {kind,local,entry}=item;
     const controls=kind==='conflict'?'<label>Keep which version?<select data-pick="'+i+'"><option value="">Choose…</option><option value="keep">This phone</option><option value="take">Other phone</option></select></label>':
       kind==='possible'?'<label><input data-pick="'+i+'" type="checkbox"> Add as a separate transaction</label>':'';
-    return card('<h3>'+({add:'New',edit:'Edit',delete:'Remove',possible:'Possible duplicate',conflict:'Both phones changed this'})[kind]+'</h3>'+
+    const title=({add:'New',edit:'Edit',delete:'Remove',possible:'Possible duplicate',conflict:'Both phones changed this'})[kind];
+    if(item.type==='plan') return card('<h3>Plan · '+title+'</h3>'+
+      (local.length?'<h4>This phone</h4>'+describePlans(local):'')+
+      '<h4>Other phone</h4>'+describePlans(item.remote)+controls);
+    return card('<h3>Transaction · '+title+'</h3>'+
       (kind==='conflict'||local?'<p>This phone · '+describe(local)+'</p>':'')+
       '<p>Other phone · '+describe(entry)+'</p>'+controls);
   }).join('');
   syncView('Review changes','<p>'+summary+'</p>'+
     (count('conflict')||count('possible')?'<p>'+count('conflict')+' conflicts · '+count('possible')+' possible duplicates</p>':'')+
-    preview+(items.length?'<p>Import saves a local recovery copy first. This replaces the previous undo point.</p><button id="applyQr" class="primary">Import transactions</button>':'<h2>Already up to date</h2>'));
+    (count('same')?'<p>Matching records will be marked as synced.</p>':'')+
+    preview+(items.length?'<p>Import saves a local recovery copy first. This replaces the previous undo point.</p><button id="applyQr" class="primary">Import updates</button>':'<h2>Already up to date</h2>'));
   if(!items.length) return;
   $('#applyQr').onclick=async()=>{
     if(busy) return;

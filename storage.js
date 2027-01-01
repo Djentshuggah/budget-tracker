@@ -151,7 +151,7 @@ async function commit(next,options={}) {
     const key=options.key||secret;
     const value=checked({data:next,prefs:options.prefs||{...prefs,changes:prefs.changes+1}});
     const wrap=async v=>key?{box:await seal(v,key,'ledger-local-2')}:{value:v};
-    const pair=Object.hasOwn(options,'pair')?options.pair:trackEdits(pairing,data,next);
+    const pair=Object.hasOwn(options,'pair')?options.pair:trackEdits(pairing,data,next,options.planEdit);
     if(pair) check(!!key);
     const record={schema:2,revision:revision+1,...await wrap(pair?{...value,pair}:value)};
     let safety;
