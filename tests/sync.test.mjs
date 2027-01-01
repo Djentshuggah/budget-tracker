@@ -170,6 +170,27 @@ test('overlapping same-name categories entered separately resolve to one version
   assert.deepEqual(await sync(b,a),[]);
 });
 
+test('first sync can take all conflicting plans while keeping local-only categories and independent transaction choices',async()=>{
+  const incoming=[plan('a1','Food'),plan('a2','Rent'),plan('a3','Fuel')];
+  const local=[plan('b1','Food',{amount:100}),plan('b2','Rent',{amount:200}),plan('b3','Fuel',{amount:300})];
+  const extra=plan('b4','Water'), purchase=entry('x');
+  const [a,b]=await phones(ledger(incoming,[purchase]),ledger([...local,extra],[{...purchase,amount:99}]));
+  const items=await scan(b,await send(a));
+  const conflicts=items.filter(i=>i.type==='plan' && i.kind==='conflict');
+  assert.equal(conflicts.length,3);
+  const choices=new Map(conflicts.map(i=>[i.id,'take']));
+  assert.throws(()=>api.applyChanges(b.data,b.pair,items,choices));
+  choices.set(purchase.id,'keep');
+  const {next,pair}=api.applyChanges(b.data,b.pair,items,choices);
+  assert.equal(next.entries[0].amount,99);
+  assert.deepEqual(next.plans,[extra,...incoming]);
+  b.data=next;
+  b.pair=pair;
+  await sync(b,a);
+  assert.deepEqual(a.data.plans.map(p=>p.id).sort(),['a1','a2','a3','b4']);
+  assert.deepEqual(await sync(a,b),[]);
+});
+
 test('stored automatic payments, skips and frozen payments survive edits without extra occurrences',async()=>{
   const day=now+'-01', auto={anchor:day,auto:day};
   const [a,b]=await phones(ledger([plan('bill','Bill',auto),plan('tax','Tax',auto)]));

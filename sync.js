@@ -388,29 +388,63 @@ function showReview(changes) {
   const items=reviewChanges(data,pairing,changes);
   const count=k=>items.filter(i=>i.kind===k).length;
   const summary=count('add')+' new · '+count('edit')+' edited · '+count('delete')+' removed';
+  const planConflicts=[];
   const preview=items.map((item,i)=>{
     if(item.kind==='same') return '';
     const {kind,local,entry}=item;
     const controls=kind==='conflict'?'<label>Keep which version?<select data-pick="'+i+'"><option value="">Choose…</option><option value="keep">This phone</option><option value="take">Other phone</option></select></label>':
       kind==='possible'?'<label><input data-pick="'+i+'" type="checkbox"> Add as a separate transaction</label>':'';
     const title=({add:'New',edit:'Edit',delete:'Remove',possible:'Possible duplicate',conflict:'Both phones changed this'})[kind];
-    if(item.type==='plan') return card('<h3>Plan · '+title+'</h3>'+
-      (local.length?'<h4>This phone</h4>'+describePlans(local):'')+
-      '<h4>Other phone</h4>'+describePlans(item.remote)+controls);
+    if(item.type==='plan') {
+      const plan=card('<h3>Plan · '+title+'</h3>'+
+        (local.length?'<h4>This phone</h4>'+describePlans(local):'')+
+        '<h4>Other phone</h4>'+describePlans(item.remote)+controls);
+      if(kind!=='conflict') return plan;
+      planConflicts.push(plan);
+      return '';
+    }
     return card('<h3>Transaction · '+title+'</h3>'+
       (kind==='conflict'||local?'<p>This phone · '+describe(local)+'</p>':'')+
       '<p>Other phone · '+describe(entry)+'</p>'+controls);
   }).join('');
+  const bulk=planConflicts.length?card('<h3>'+planConflicts.length+' plan conflict'+(planConflicts.length===1?'':'s')+'</h3>'+
+    '<p>The other phone’s choices include any conflicting deletions. You can make exceptions before importing.</p>'+
+    '<button type="button" id="takeAllPlans">Use other phone for all plan conflicts</button>'+
+    '<p id="planSelection" role="status"></p>')+
+    '<details id="planConflicts" open><summary>Review individual plan choices</summary>'+planConflicts.join('')+'</details>':'';
+  const transactionConflicts=count('conflict')-planConflicts.length, duplicates=count('possible');
+  const pending=[
+    transactionConflicts && transactionConflicts+' transaction conflict'+(transactionConflicts===1?'':'s'),
+    duplicates && duplicates+' possible duplicate'+(duplicates===1?'':'s')
+  ].filter(Boolean).join(' · ');
   syncView('Review changes','<p>'+summary+'</p>'+
-    (count('conflict')||count('possible')?'<p>'+count('conflict')+' conflicts · '+count('possible')+' possible duplicates</p>':'')+
+    (pending?'<p>'+pending+'</p>':'')+
     (count('same')?'<p>Matching records will be marked as synced.</p>':'')+
-    preview+(items.length?'<p>Import saves a local recovery copy first. This replaces the previous undo point.</p><button id="applyQr" class="primary">Import updates</button>':'<h2>Already up to date</h2>'));
+    bulk+preview+(items.length?'<p>Import saves a local recovery copy first. This replaces the previous undo point.</p><button id="applyQr" class="primary">Import updates</button>':'<h2>Already up to date</h2>'));
   if(!items.length) return;
+  if(planConflicts.length) {
+    const panel=$('#planConflicts'), picks=[...panel.querySelectorAll('select[data-pick]')];
+    function updateSelection() {
+      const taken=picks.filter(el=>el.value==='take').length;
+      $('#planSelection').textContent='Other phone selected for '+taken+' of '+picks.length+'.';
+    }
+    $('#takeAllPlans').onclick=()=>{
+      for(const el of picks) el.value='take';
+      updateSelection();
+      panel.open=false;
+    };
+    panel.onchange=updateSelection;
+  }
   $('#applyQr').onclick=async()=>{
     if(busy) return;
     const choices=new Map();
     for(const el of main.querySelectorAll('[data-pick]')) {
-      if(!el.value) {el.focus();return notice('Resolve each conflict before importing.');}
+      if(!el.value) {
+        const panel=el.closest('details');
+        if(panel) panel.open=true;
+        el.focus();
+        return notice('Resolve each conflict before importing.');
+      }
       choices.set(items[+el.dataset.pick].id,el.type==='checkbox'?(el.checked?'add':'skip'):el.value);
     }
     try {
