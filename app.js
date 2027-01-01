@@ -2,8 +2,10 @@
 const $ = selector => document.querySelector(selector);
 const main = $('main'), dialog = $('dialog'), form = $('form');
 const esc = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-const amountText = cents => (Math.abs(cents)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const amountFormat = new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const amountText = cents => amountFormat.format(Math.abs(cents)/100);
 const money = cents => (cents<0?'−':'') + (data.settings.currency?data.settings.currency+' ':'') + amountText(cents);
+const postedText = cents => (cents<0?'−':'')+amountText(cents);
 const signed = cents => (cents>0?'+':cents<0?'−':'')+amountText(cents);
 const tone = cents => cents>0?'good':cents<0?'bad':'';
 const monthName = m => new Date(m+'-01T12:00:00').toLocaleDateString(undefined,{month:'long',year:'numeric'});
@@ -43,7 +45,7 @@ function spendingSplit(r) {
 }
 function cashTable(r,future=false) {
   const cell=(value,net)=>'<td'+(net?' class="'+tone(value)+'"':'')+'>'+
-    (net?signed(value):(value<0?'−':'')+amountText(value))+'</td>';
+    (net?signed(value):postedText(value))+'</td>';
   const item=(label,key)=>'<tr><th scope="row">'+label+'</th>'+cell(r.planned[key],key==='net')+
     (future?'':cell(r.actual[key],key==='net'))+'</tr>';
   return '<table class="cash-table"><thead><tr><th scope="col">'+esc(data.settings.currency||'Amount')+'</th>'+
@@ -119,19 +121,23 @@ function activity() {
       [e.date,e.category,e.kind,e.pending?'Pending':'',e.id.includes('@')?'Scheduled':''].filter(Boolean).join(' · '))).join(''))+
       (rows.length>limit?btn('more','Show more'):''):card('<p>No entries here yet.</p>'+btn('entry','Add transaction')));
 }
-let historyPeriod='ytd';
+let historyPeriod='ytd', historyView='month';
+const shortMonthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
+function shortMonth(m,acrossYears) {
+  const label=shortMonthFormat.format(new Date(m+'-01T12:00:00'));
+  return esc(label)+(acrossYears?' ’'+m.slice(2,4):'');
+}
 function cashChart(period) {
   if(!period.count) return card('<h3>Monthly net cash</h3><p>Posted transactions will appear here as you record them.</p>');
   const peak=Math.max(1,...period.months.map(r=>Math.abs(r.actual.net)));
   const acrossYears=period.start.slice(0,4)!==period.end.slice(0,4);
   const bars=period.months.map(r=>{
     const net=r.actual.net, width=net?Math.max(2,Math.abs(net)/peak*98):0;
-    const label=new Date(r.month+'-01T12:00:00').toLocaleDateString(undefined,{month:'short'});
     const plot='<svg viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true" class="net-plot">'+
       '<path d="M100 0V40"/>'+(net?
         '<rect x="'+(net<0?100-width:100)+'" y="12" width="'+width+'" height="16" rx="3"/>':
         r.count?'<rect x="98" y="16" width="4" height="8" rx="1"/>':'')+'</svg>';
-    return '<details class="net-month"><summary><span>'+esc(label)+(acrossYears?' ’'+r.month.slice(2,4):'')+'</span>'+
+    return '<details class="net-month"><summary><span>'+shortMonth(r.month,acrossYears)+'</span>'+
       '<span class="'+tone(net)+'">'+plot+'</span><span class="'+tone(net)+'">'+(r.count?signed(net):'—')+'</span></summary>'+
       '<div class="net-detail"><h3>'+monthName(r.month)+'</h3>'+
       (r.count?'':'<p>No posted transactions.</p>')+cashTable(r)+
@@ -144,6 +150,53 @@ function cashChart(period) {
     '<div class="net-bars">'+bars+'</div>'+
     (period.months.some(r=>!r.count)?'<small>— No posted transactions</small>':''));
 }
+const planResult = (kind,r) => (kind==='Expense'?-1:1)*(r.actual-r.planned);
+function categoryBreakdown(c,acrossYears,date) {
+  const delta=c.actual-c.planned;
+  const result=delta?amountText(delta)+(delta>0?' over':' under'):c.hasPlan?'On plan':'Net zero';
+  const totals=(c.hasPlan?amountText(c.planned)+' planned':'Unplanned')+' · '+postedText(c.actual)+' posted';
+  const months=c.months.map(r=>{
+    const values='<span>'+shortMonth(r.month,acrossYears)+'</span>'+
+      '<span><span class="sr-only">Plan </span>'+amountText(r.planned)+'</span>'+
+      '<span><span class="sr-only">Posted </span>'+postedText(r.actual)+'</span>'+
+      '<span class="'+tone(planResult(c.kind,r))+'"><span class="sr-only">Difference </span>'+signed(r.actual-r.planned)+'</span>';
+    if(!r.count) return '<div class="month-values">'+values+'</div>';
+    return '<details class="category-month" data-month="'+r.month+'"><summary class="month-values">'+values+
+      '</summary><div class="category-posts"></div></details>';
+  }).join('');
+  return '<details class="history-category" data-key="'+esc(categoryKey(c))+'" data-through="'+date+'">'+
+    '<summary><span>'+esc(c.name)+'</span><span class="'+tone(planResult(c.kind,c))+'">'+result+'</span>'+
+    '<small>'+totals+'</small></summary>'+
+    '<div class="month-values month-labels"><span>Month</span><span>Plan</span><span>Posted</span>'+
+    '<span aria-label="Posted minus plan">+/−</span></div>'+months+'</details>';
+}
+function categoryHistory(period,date) {
+  if(!period.categories.length) return card('No categories or posted transactions in this period.');
+  const acrossYears=period.start.slice(0,4)!==period.end.slice(0,4);
+  return '<p class="history-hint">Tap a category, then a month to see transactions.'+
+    (period.end===date.slice(0,7)?' The plan includes all of '+monthName(period.end)+'.':'')+'</p>'+
+    kinds.map(kind=>{
+      const items=period.categories.filter(c=>c.kind===kind);
+      if(!items.length) return '';
+      items.sort((a,b)=>planResult(kind,a)-planResult(kind,b)||a.name.localeCompare(b.name));
+      return '<h2>'+(kind==='Expense'?'Expenses':kind)+(data.settings.currency?' · '+esc(data.settings.currency):'')+
+        '</h2>'+group(items.map(c=>categoryBreakdown(c,acrossYears,date)).join(''));
+    }).join('');
+}
+// Only load individual transactions for a month the user opens.
+main.addEventListener('toggle',event=>{
+  const el=event.target;
+  if(!el.open || !el.matches('.category-month')) return;
+  const posts=el.querySelector('.category-posts');
+  if(posts.hasChildNodes()) return;
+  const {key,through}=el.closest('.history-category').dataset;
+  const entries=categoryEntries(data,el.dataset.month,key,through);
+  posts.innerHTML=entries.map(e=>{
+    const day=new Date(e.date+'T12:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short'});
+    return '<div class="row"><span>'+esc(day)+'</span><span>'+esc(e.name)+'</span><span class="push">'+
+      postedText(e.amount)+'</span></div>';
+  }).join('');
+},true);
 function cashHistoryView(date,years) {
   const options=[['ytd','Year to date'],['12m','Last 12 months'],...[...years].map(y=>[y,y])];
   if(!options.some(([key])=>key===historyPeriod)) historyPeriod='ytd';
@@ -156,10 +209,14 @@ function cashHistoryView(date,years) {
   const end=openMonth?date:period.end+'-31';
   const format=d=>new Date(d+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
   const dateRange=period.start+'-01'===end?format(end):format(period.start+'-01')+' – '+format(end);
-  return row('<h1>History</h1>',picker)+
+  const views='<div class="entry-tabs history-switch" role="group" aria-label="Group history">'+
+    ['month','category'].map(view=>'<button type="button" data-action="historyView" data-id="'+view+
+      '" aria-pressed="'+(historyView===view)+'">By '+view+'</button>').join('')+'</div>';
+  const header=row('<h1>History</h1>',picker)+
     '<div class="hero cash-hero'+(net<0?' deficit':'')+'"><small>'+title+'</small>'+
-    '<strong>'+(net>0?'+':'')+money(net)+'</strong><div>'+status+'</div><small>'+dateRange+'</small></div>'+
-    cashChart(period)+card('<h3>Income − expenses − savings</h3>'+cashTable(period)+
+    '<strong>'+(net>0?'+':'')+money(net)+'</strong><div>'+status+'</div><small>'+dateRange+'</small></div>'+views;
+  if(historyView==='category') return header+categoryHistory(period,date);
+  return header+cashChart(period)+card('<h3>Income − expenses − savings</h3>'+cashTable(period)+
       '<p>Posted totals exclude pending and future entries.'+(openMonth?' The plan includes all of '+monthName(period.end)+'.':'')+'</p>');
 }
 function history() {
@@ -172,11 +229,14 @@ function history() {
     const r=report(data,m,date);
     if(!r.count) continue;
     if(m.slice(0,4)<date.slice(0,4)) years.add(m.slice(0,4));
+    if(historyView==='category') continue;
     if(r.limit) {count++;within+=Number(r.left>=0);net+=r.left;}
     rows.push(line('month',m,monthName(m),r.limit?diff(r.left).replace(' left',' under'):'No budget',
       money(r.spent)+' spent of '+money(r.limit),meter(r.spent,r.limit)));
   }
-  return cashHistoryView(date,years)+'<h2>Completed months · All years</h2>'+(count?card('<h3>'+within+' of '+count+' months within expense budget</h3><strong>'+diff(net).replace(' left',' under')+'</strong>'):'')+
+  const view=cashHistoryView(date,years);
+  if(historyView==='category') return view;
+  return view+'<h2>Completed months · All years</h2>'+(count?card('<h3>'+within+' of '+count+' months within expense budget</h3><strong>'+diff(net).replace(' left',' under')+'</strong>'):'')+
     (rows.length?group(rows.join('')):card('Completed months with posted entries will appear here.'));
 }
 function schedule(p) {
@@ -283,7 +343,7 @@ function settings() {
     '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
     card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
     '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
-    '<h3>Pocket Ledger 2.6.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+    '<h3>Pocket Ledger 2.7.0</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
 }
 async function storageInfo() {
   const persistent=await navigator.storage?.persisted?.().catch(()=>false);
@@ -486,6 +546,12 @@ async function act(action,id) {
     case 'removeBank':return confirmChange('Remove shortcut?',prefs.banks[id].label+' will be removed from this ledger.',()=>
       saveBanks(prefs.banks.filter((_,i)=>String(i)!==id)));
     case 'cancel':return resume?resume():dialog.close();
+    case 'historyView':
+      if(historyView===id) return;
+      historyView=id;
+      render();
+      $('.history-switch [aria-pressed=true]').focus({preventScroll:true});
+      return;
     case 'sync':case 'plan':case 'settings':case 'activity':case 'projects':case 'overview':case 'history':
       if(page==='overview' && action==='overview') month=current();
       page=action; range=null;limit=50;filter='';break;

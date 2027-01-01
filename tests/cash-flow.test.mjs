@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const source=readFileSync(new URL('../ledger.js',import.meta.url),'utf8');
-const {blank,validate,report,cashHistory}=Function(source+
-  '\nreturn {blank,validate,report,cashHistory};')();
+const {blank,validate,report,cashHistory,categoryEntries,categoryKey}=Function(source+
+  '\nreturn {blank,validate,report,cashHistory,categoryEntries,categoryKey};')();
 const plan=(name,kind,amount,more={})=>({
   id:name,name,kind,amount,from:'2026-01',until:'',repeat:'Monthly',anchor:'',interval:1,
   second:15,months:[],auto:'',...more
@@ -91,6 +91,12 @@ test('irregular payments can land in another month without distorting cumulative
   assert.deepEqual(r.actual,r.planned);
   assert.equal(r.actual.net,0);
   assert.equal(r.count,5);
+  const annual=r.categories.find(c=>c.name==='Annual');
+  assert.equal(annual.actual,annual.planned);
+  assert.deepEqual(annual.months,[
+    {month:'2026-01',planned:360000,actual:0,count:0},
+    {month:'2026-02',planned:0,actual:360000,count:1}
+  ]);
 });
 
 test('automatic overrides and skipped savings are counted once',()=>{
@@ -104,6 +110,10 @@ test('automatic overrides and skipped savings are counted once',()=>{
   assert.equal(r.actual.net,20000);
   assert.equal(r.count,1);
   assert.equal(r.planned.net,40000);
+  assert.deepEqual(categoryEntries(d,'2026-01','Income|salary','2026-02-09').map(e=>e.amount),[20000]);
+  assert.deepEqual(categoryEntries(d,'2026-01','Savings|save','2026-02-09'),[]);
+  assert.deepEqual(categoryEntries(d,'2026-02','Savings|save','2026-02-09'),[]);
+  assert.deepEqual(categoryEntries(d,'2026-02','Savings|save','2026-02-10').map(e=>e.amount),[10000]);
 });
 
 test('calendar years and rolling 12 months have independent start dates and totals',()=>{
@@ -122,4 +132,81 @@ test('calendar years and rolling 12 months have independent start dates and tota
   assert.equal(cashHistory(d,'ytd',through).actual.net,9000);
   assert.equal(cashHistory(blank(),'ytd',through).count,0);
   assert.throws(()=>cashHistory(d,'2027',through));
+});
+
+test('category history keeps historical targets and combines matching names only within a type',()=>{
+  const d=ledger([
+    plan('Food','Expense',40000,{until:'2026-02'}),
+    plan('FOOD','Expense',50000,{id:'food2',from:'2026-02',until:'2026-04'}),
+    plan('Food','Savings',10000,{id:'fund',from:'2026-04'})
+  ],[
+    entry('2026-01-02','Food','Expense',46000),
+    entry('2026-03-10','FOOD','Expense',50600),
+    entry('2026-03-11',' food ','Expense',-400),
+    entry('2026-04-11','Food','Expense',12000),
+    entry('2026-04-11','Food','Savings',6000)
+  ]);
+  const r=cashHistory(d,'ytd','2026-04-12');
+  assert.equal(r.categories.length,2);
+  const [food,fund]=r.categories;
+  assert.equal(food.name,'FOOD');
+  assert.equal(food.planned,140000);
+  assert.equal(food.actual,108200);
+  assert.equal(food.hasPlan,true);
+  assert.deepEqual(food.months,[
+    {month:'2026-01',planned:40000,actual:46000,count:1},
+    {month:'2026-02',planned:50000,actual:0,count:0},
+    {month:'2026-03',planned:50000,actual:50200,count:2},
+    {month:'2026-04',planned:0,actual:12000,count:1}
+  ]);
+  assert.equal(fund.kind,'Savings');
+  assert.equal(fund.actual,6000);
+  assert.equal(fund.planned,10000);
+});
+
+test('category totals reconcile to the period and drilldowns to posted entries across time ranges',()=>{
+  const d=ledger([
+    plan('Rent','Expense',100000,{from:'2025-01',auto:'2025-01-01',anchor:'2025-01-01'}),
+    plan('Holiday','Savings',15000),plan('Salary','Income',300000)
+  ],[
+    entry('2025-04-30','Pay','Income',250000),
+    entry('2025-05-01','Pay','Income',125000),
+    entry('2026-01-04','Salary','Income',290000),
+    entry('2026-03-02','Other','Expense',2400),
+    entry('2026-03-31','Other','Expense',-2400),
+    entry('2026-04-01','Other','Expense',800,{pending:true}),
+    entry('2026-04-03','Other','Expense',200,{skip:true}),
+    entry('2026-04-12','Other','Expense',-500),
+    entry('2026-04-13','Other','Expense',5000)
+  ]);
+  const through='2026-04-12';
+  const ytd=cashHistory(d,'ytd',through);
+  const other=ytd.categories.find(c=>c.name==='Other');
+  assert.equal(other.hasPlan,false);
+  assert.equal(other.planned,0);
+  assert.equal(other.actual,-500);
+  assert.deepEqual(other.months,[
+    {month:'2026-03',planned:0,actual:0,count:2},
+    {month:'2026-04',planned:0,actual:-500,count:1}
+  ]);
+  assert.equal(ytd.categories.find(c=>c.name==='Holiday').planned,60000);
+  assert.deepEqual(cashHistory(blank(),'ytd',through).categories,[]);
+  for(const period of ['ytd','12m','2025']) {
+    const r=cashHistory(d,period,through);
+    for(const [kind,field] of [['Income','income'],['Expense','expenses'],['Savings','savings']]) {
+      const rows=r.categories.filter(c=>c.kind===kind);
+      for(const key of ['planned','actual'])
+        assert.equal(rows.reduce((n,c)=>n+c[key],0),r[key][field]);
+    }
+    let count=0;
+    for(const c of r.categories) {
+      for(const part of c.months) {
+        const entries=categoryEntries(d,part.month,categoryKey(c),through);
+        assert.equal(entries.length,part.count);
+        assert.equal(entries.reduce((n,e)=>n+e.amount,0),part.actual);
+        count+=entries.length;
+      }
+    }
+    assert.equal(count,r.count);
+  }
 });

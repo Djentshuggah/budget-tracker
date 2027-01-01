@@ -20,6 +20,10 @@ Use the plus button to log spending. Negative amounts record refunds. Pending an
 
 Monthly bars extend right for a surplus and left for a deficit. A dash means no entries have posted. Tap a month for its income, expenses, savings and cumulative net cash from the beginning of the selected period. Use **Open month** to inspect its categories. The plan comparison includes full monthly targets, even in the current partial month. The separate completed-month list compares expenses with expense budgets across all years.
 
+Choose **By category** to compare posted totals with the sum of each month's plan. Expenses over budget and shortfalls in income or savings appear first in their groups. Tap a category for monthly amounts and a month with entries for the transactions behind them. The **+/−** column is posted minus planned. Refunds reduce the posted amount. Pending and future entries are excluded.
+
+The comparison groups matching category names within each type, ignoring capitalization and surrounding spaces. A change in the target keeps earlier monthly targets intact. A different name appears separately. Transactions with no plan in the selected period are marked **Unplanned** and compared with zero.
+
 ## Sync by QR
 
 Use two trusted phones. Back up both ledgers first. Check Settings on each phone for Pocket Ledger 2.4.0 or later to share plans. Keep an existing pairing. If an older version is still open, visit online, close all app windows and reopen. Use the same currency on both phones. No currency conversion occurs. Enable device encryption on each phone under Sync or Settings. Use independent local passwords and keep each one safe.

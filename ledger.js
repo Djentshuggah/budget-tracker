@@ -72,17 +72,19 @@ function transactions(data,m,through=today()) {
 function cashFlow(income,expenses,savings) {
   return {income,expenses,savings,net:income-expenses-savings};
 }
+const isPosted=(e,through)=>!e.pending && e.date<=through;
 function report(data,m,through=today()) {
   const rows = transactions(data,m,through);
-  const posted = rows.filter(e=>!e.pending && e.date<=through);
-  const groups = activePlans(data,m).map(p=>({...p,limit:target(p,m),spent:0}));
+  const posted = rows.filter(e=>isPosted(e,through));
+  const groups = activePlans(data,m).map(p=>({...p,limit:target(p,m),spent:0,count:0}));
   for(const e of posted) {
     let g=groups.find(p=>p.kind===e.kind && p.name===e.category);
     if(!g) {
-      g={kind:e.kind,name:e.category,limit:0,spent:0,repeat:'Unplanned'};
+      g={kind:e.kind,name:e.category,limit:0,spent:0,count:0,repeat:'Unplanned'};
       groups.push(g);
     }
     g.spent+=e.amount;
+    g.count++;
   }
   const expenses = groups.filter(g=>g.kind==='Expense');
   const fixed = g=>g.auto || g.repeat==='Selected months' || (g.anchor && g.repeat!=='Monthly');
@@ -102,6 +104,35 @@ function report(data,m,through=today()) {
     planned,actual,savingsLeft,afterReserves:actual.net-reserve-savingsLeft};
 }
 
+// Plan edits create new IDs. Combine the same category across months using
+// the ledger's name and type rules, keeping each month's original target.
+function addCategoryMonth(categories,month,groups) {
+  for(const g of groups) {
+    const key=categoryKey(g);
+    if(!categories.has(key))
+      categories.set(key,{kind:g.kind,name:g.name,planned:0,actual:0,hasPlan:false,months:[]});
+    const category=categories.get(key);
+    if(g.repeat!=='Unplanned') {
+      category.name=g.name;
+      category.hasPlan=true;
+    }
+    let part=category.months.at(-1);
+    if(part?.month!==month) {
+      part={month,planned:0,actual:0,count:0};
+      category.months.push(part);
+    }
+    part.planned+=g.limit;
+    part.actual+=g.spent;
+    part.count+=g.count;
+    category.planned+=g.limit;
+    category.actual+=g.spent;
+  }
+}
+function categoryEntries(data,month,key,through=today()) {
+  return transactions(data,month,through).filter(e=>isPosted(e,through) &&
+    categoryKey({kind:e.kind,name:e.category})===key);
+}
+
 // All periods use local calendar months. The open month contributes posted
 // entries through today and its full plan, even when no transactions exist.
 function cashHistory(data,period='ytd',through=today()) {
@@ -109,16 +140,18 @@ function cashHistory(data,period='ytd',through=today()) {
   check(period==='ytd' || period==='12m' || (validMonth(period+'-01') && period<year));
   const end=period==='ytd'||period==='12m'?currentMonth:period+'-12';
   const start=period==='12m'?shift(end,-11):end.slice(0,4)+'-01';
-  const months=[];
+  const months=[], categories=new Map();
   let cumulative=0;
   for(let m=start;m<=end;m=shift(m,1)) {
-    const {planned,actual,count}=report(data,m,through);
+    const {planned,actual,count,groups}=report(data,m,through);
+    addCategoryMonth(categories,m,groups);
     cumulative+=actual.net;
     months.push({month:m,planned,actual,count,cumulative});
   }
   const totals=field=>cashFlow(sum(months,r=>r[field].income),sum(months,r=>r[field].expenses),
     sum(months,r=>r[field].savings));
-  return {start,end,months,planned:totals('planned'),actual:totals('actual'),count:sum(months,r=>r.count)};
+  return {start,end,months,categories:[...categories.values()],planned:totals('planned'),
+    actual:totals('actual'),count:sum(months,r=>r.count)};
 }
 function estimate(data) {
   let total=0, average=0;
