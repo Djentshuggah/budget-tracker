@@ -133,14 +133,14 @@ function categoryEntries(data,month,key,through=today()) {
     categoryKey({kind:e.kind,name:e.category})===key);
 }
 
-// The open month contributes both its full plan and entries posted to date.
-// Keep the YTD start in this year even when January is excluded.
+const canIncludeCurrentMonth=period=>period==='ytd'||period==='12m';
 function cashHistory(data,period='ytd',through=today(),includeCurrentMonth=true) {
   const currentMonth=through.slice(0,7), year=through.slice(0,4);
-  check(period==='ytd' || period==='12m' || (validMonth(period+'-01') && period<year));
-  const last=period==='ytd'||period==='12m'?currentMonth:period+'-12';
-  const start=period==='12m'?shift(last,-11):last.slice(0,4)+'-01';
-  const end=period==='ytd'&&!includeCurrentMonth?shift(currentMonth,-1):last;
+  check(canIncludeCurrentMonth(period) || (validMonth(period+'-01') && period<year));
+  const cutoff=includeCurrentMonth?currentMonth:shift(currentMonth,-1);
+  const end=canIncludeCurrentMonth(period)?cutoff:period+'-12';
+  // Roll both boundaries for 12 months. YTD always starts in this year's January.
+  const start=period==='12m'?shift(end,-11):(period==='ytd'?year:period)+'-01';
   const months=[], categories=new Map();
   let cumulative=0;
   for(let m=start;m<=end;m=shift(m,1)) {

@@ -123,8 +123,8 @@ function activity() {
 }
 let historyPeriod='ytd', historyView='month', includeCurrentMonth=true;
 // Keep this display choice local to the app without writing to the ledger.
-const ytdKey=()=>'pocket-ledger:'+new URL('.',location.href).pathname+':includeCurrentMonth';
-try {includeCurrentMonth=localStorage.getItem(ytdKey())!=='false';}
+const currentMonthKey=()=>'pocket-ledger:'+new URL('.',location.href).pathname+':includeCurrentMonth';
+try {includeCurrentMonth=localStorage.getItem(currentMonthKey())!=='false';}
 catch { /* Storage may be disabled. The switch still works for this session. */ }
 const shortMonthFormat=new Intl.DateTimeFormat(undefined,{month:'short'});
 function shortMonth(m,acrossYears) {
@@ -219,7 +219,7 @@ function cashHistoryView(date,years) {
   const period=cashHistory(data,historyPeriod,date,includeCurrentMonth);
   const title=historyPeriod==='ytd'?'YTD net cash':historyPeriod==='12m'?'12-month net cash':historyPeriod+' net cash';
   const openMonth=period.end===date.slice(0,7);
-  const toggle=historyPeriod==='ytd'?'<label class="ytd-toggle">Include current month'+
+  const toggle=canIncludeCurrentMonth(historyPeriod)?'<label class="current-month-toggle">Include current month'+
     '<input type="checkbox" role="switch" id="includeCurrentMonth"'+(includeCurrentMonth?' checked':'')+'></label>':'';
   const views='<div class="entry-tabs history-switch" role="group" aria-label="Group history">'+
     ['month','category'].map(view=>'<button type="button" data-action="historyView" data-id="'+view+
@@ -356,7 +356,7 @@ function settings() {
     '<label>Import data<input id="import" type="file" accept=".json,.csv"></label>')+
     card('<h3>Device storage</h3>'+row(countRecords(data)+' records',sizeText(bytesOf({data,prefs}))+' before encryption')+
     '<p id="storage">Checking storage…</p>'+btn('persist','Request persistent storage')+
-    '<h3>Pocket Ledger 2.7.1</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
+    '<h3>Pocket Ledger 2.7.2</h3><p id="offline">Checking offline access…</p><p>Install from your browser. Each device has its own ledger.</p>');
 }
 async function storageInfo() {
   const persistent=await navigator.storage?.persisted?.().catch(()=>false);
@@ -532,7 +532,7 @@ document.addEventListener('change',event=>{
   if(t.id==='historyPeriod') {historyPeriod=t.value;render();$('#historyPeriod').focus();return;}
   if(t.id==='includeCurrentMonth') {
     includeCurrentMonth=t.checked;
-    try {localStorage.setItem(ytdKey(),String(includeCurrentMonth));}
+    try {localStorage.setItem(currentMonthKey(),String(includeCurrentMonth));}
     catch {notice('This choice will last until the app reloads.');}
     render();
     $('#includeCurrentMonth').focus({preventScroll:true});

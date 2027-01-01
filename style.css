@@ -63,7 +63,7 @@ section,.card{background:var(--paper);border-radius:20px;border:1px solid var(--
 .cash-hero strong{margin-bottom:8px}
 .cash-hero div{font-weight:700}
 .cash-hero small:last-of-type{width:100%;margin-bottom:0}
-.ytd-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;border-top:1px solid #ffffff40;margin:12px 0 -10px;cursor:pointer;font-size:.92rem}
+.current-month-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;border-top:1px solid #ffffff40;margin:12px 0 -10px;cursor:pointer;font-size:.92rem}
 #includeCurrentMonth{appearance:none;display:flex;align-items:center;flex:none;width:42px;height:24px;padding:3px;margin:0;border:1px solid #ffffffa6;border-radius:16px;background:#0003;cursor:pointer}
 #includeCurrentMonth:before{content:"";width:16px;height:16px;border-radius:50%;background:#fff}
 #includeCurrentMonth:checked{background:#84e5c5;border-color:#84e5c5;justify-content:flex-end}

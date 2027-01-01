@@ -16,9 +16,11 @@ Use the plus button to log spending. Negative amounts record refunds. Pending an
 
 ## History
 
-**Year to date** adds up posted net cash from January 1 through today by default. Turn off **Include current month** to compare completed months only. This removes the current month's plan and transactions from the headline, charts, category totals and transaction details. Both YTD views share the switch. Each phone remembers its own choice. In January, the first completed month will appear on February 1.
+**Year to date** and **Last 12 months** share the **Include current month** switch. Each phone remembers its own choice across both the monthly and category views. Turn it off to compare only completed months, including their plans and posted transactions.
 
-The headline shows a surplus, deficit or break-even result. **Last 12 months** includes the current month to date and the 11 preceding calendar months. Choose a previous year to see its January–December totals. The YTD switch leaves both of these periods unchanged.
+**Year to date** starts on January 1 and ends today by default. With the switch off, it ends on the last day of the previous month. In January, the first completed month will appear on February 1.
+
+**Last 12 months** includes the current month to date and the 11 preceding calendar months by default. With the switch off, it shows the 12 most recent completed calendar months. Selecting a previous year always shows its January–December totals.
 
 Monthly bars extend right for a surplus and left for a deficit. A dash means no entries have posted. Tap a month for its income, expenses, savings and cumulative net cash from the beginning of the selected period. Use **Open month** to inspect its categories. The plan comparison includes full monthly targets, even in the current partial month. The separate completed-month list compares expenses with expense budgets across all years.
 
